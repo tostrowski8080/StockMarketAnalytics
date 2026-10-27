@@ -1,0 +1,50 @@
+services:
+  market-db:
+    image: postgres:17-alpine
+    container_name: market_db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: ${POSTGRES_DB}
+      POSTGRES_USER: ${POSTGRES_USER}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    ports:
+      - "5432:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER} -d ${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+
+  market-backend:
+    build:
+      context: ./Backend
+      dockerfile: StockAnalytics.Api/Dockerfile
+    container_name: market_api
+    restart: unless-stopped
+    environment:
+      - ASPNETCORE_ENVIRONMENT=Development
+      - ConnectionStrings__DefaultConnection=Host=market-db;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
+      - MarketData__FinnhubApiKey=${FINNHUB_API_KEY}
+      - MarketData__PollingIntervalSeconds=15
+      - MarketData__InitialBackfillYears=5
+    ports:
+      - "5000:8080"
+    depends_on:
+      market-db:
+        condition: service_healthy
+
+  market-frontend:
+    build:
+      context: ./Frontend
+      dockerfile: Dockerfile
+    container_name: market_spa
+    restart: unless-stopped
+    ports:
+      - "3000:80"
+    depends_on:
+      - market-backend
+
+volumes:
+  pgdata:
