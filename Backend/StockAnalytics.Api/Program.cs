@@ -1,26 +1,32 @@
+using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
+using StockAnalytics.Api.Data;
 using StockAnalytics.Api.Hubs;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// 1. Kontrolery REST API oraz natywny generator OpenAPI 3.1 w .NET 10
+// 1. Rejestracja kontekstu bazy danych PostgreSQL (EF Core 10)
+builder.Services.AddDbContext<AppDbContext>(options =>
+    options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
+
+// 2. Kontrolery REST API oraz generator OpenAPI 3.1
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
 
-// 2. Wbudowany Cache w pamięci RAM (dla rankingów 1D/1W oraz podsumowania sesji)
+// 3. Wbudowany Cache w pamięci RAM
 builder.Services.AddMemoryCache();
 
-// 3. Klient HTTP dla Yahoo Finance API
+// 4. Klient HTTP dla Yahoo Finance API
 builder.Services.AddHttpClient("YahooFinance", client =>
 {
     client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
     client.Timeout = TimeSpan.FromSeconds(30);
 });
 
-// 4. SignalR do przesyłania notowań w czasie rzeczywistym (WebSockets)
+// 5. SignalR (WebSockets)
 builder.Services.AddSignalR();
 
-// 5. Polityka CORS dla aplikacji React SPA
+// 6. Polityka CORS dla aplikacji React SPA
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("SpaPolicy", policy =>
@@ -34,7 +40,9 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
-// Wystawienie dokumentacji OpenAPI (/openapi/v1.json) oraz interfejsu graficznego Scalar (/scalar/v1)
+// Automatyczna migracja bazy danych i zasilenie słownika spółek przy starcie kontenera
+await DbSeeder.InitializeDatabaseAsync(app.Services, app.Logger);
+
 app.MapOpenApi();
 app.MapScalarApiReference();
 
@@ -46,12 +54,16 @@ app.UseAuthorization();
 app.MapControllers();
 app.MapHub<MarketHub>("/hubs/market");
 
-// Endpoint kontrolny weryfikujący działanie backendu .NET 10
-app.MapGet("/api/health", () => Results.Ok(new
+// Endpoint kontrolny zwracający status API oraz liczbę spółek w bazie PostgreSQL
+app.MapGet("/api/health", async (AppDbContext db) =>
 {
-    Status = "Healthy",
-    Service = "StockAnalytics.Api (.NET 10.0 LTS)",
-    ServerTimeUtc = DateTime.UtcNow
-}));
+    var companiesCount = await db.Companies.CountAsync();
+    return Results.Ok(new
+    {
+        Status = "Healthy",
+        Service = $"StockAnalytics.Api (.NET 10.0 LTS) | Spółek w bazie: {companiesCount}",
+        ServerTimeUtc = DateTime.UtcNow
+    });
+});
 
 app.Run();
