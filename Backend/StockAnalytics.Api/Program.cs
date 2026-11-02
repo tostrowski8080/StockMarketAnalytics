@@ -2,31 +2,39 @@ using Microsoft.EntityFrameworkCore;
 using Scalar.AspNetCore;
 using StockAnalytics.Api.Data;
 using StockAnalytics.Api.Hubs;
+using StockAnalytics.Api.Services;
+using StockAnalytics.Api.Workers;
 
 var builder = WebApplication.CreateBuilder(args);
 
-// 1. Rejestracja kontekstu bazy danych PostgreSQL (EF Core 10)
+// 1. Kontekst bazy danych PostgreSQL (EF Core 10)
 builder.Services.AddDbContext<AppDbContext>(options =>
     options.UseNpgsql(builder.Configuration.GetConnectionString("DefaultConnection")));
 
-// 2. Kontrolery REST API oraz generator OpenAPI 3.1
+// 2. Kontrolery REST API oraz dokumentacja OpenAPI 3.1
 builder.Services.AddControllers();
 builder.Services.AddOpenApi();
-
-// 3. Wbudowany Cache w pamięci RAM
 builder.Services.AddMemoryCache();
 
-// 4. Klient HTTP dla Yahoo Finance API
+// 3. Klienty HTTP oraz serwisy dostawców danych giełdowych (Multi-Provider)
 builder.Services.AddHttpClient("YahooFinance", client =>
 {
     client.DefaultRequestHeaders.Add("User-Agent", "Mozilla/5.0 (Windows NT 10.0; Win64; x64)");
-    client.Timeout = TimeSpan.FromSeconds(30);
+    client.Timeout = TimeSpan.FromSeconds(20);
 });
+
+builder.Services.AddSingleton<YahooFinanceService>();
+builder.Services.AddSingleton<AlpacaMarketService>();
+builder.Services.AddSingleton<StooqMarketService>();
+builder.Services.AddSingleton<HistoricalDataManager>();
+
+// 4. Rejestracja workera zbierającego dane w czasie rzeczywistym
+builder.Services.AddHostedService<LiveMarketWorker>();
 
 // 5. SignalR (WebSockets)
 builder.Services.AddSignalR();
 
-// 6. Polityka CORS dla aplikacji React SPA
+// 6. Polityka CORS
 builder.Services.AddCors(options =>
 {
     options.AddPolicy("SpaPolicy", policy =>
@@ -40,28 +48,27 @@ builder.Services.AddCors(options =>
 
 var app = builder.Build();
 
-// Automatyczna migracja bazy danych i zasilenie słownika spółek przy starcie kontenera
+// Utworzenie tabel i wczytanie słownika spółek przy starcie
 await DbSeeder.InitializeDatabaseAsync(app.Services, app.Logger);
 
 app.MapOpenApi();
 app.MapScalarApiReference();
 
 app.UseCors("SpaPolicy");
-
 app.UseAuthentication();
 app.UseAuthorization();
 
 app.MapControllers();
 app.MapHub<MarketHub>("/hubs/market");
 
-// Endpoint kontrolny zwracający status API oraz liczbę spółek w bazie PostgreSQL
 app.MapGet("/api/health", async (AppDbContext db) =>
 {
     var companiesCount = await db.Companies.CountAsync();
+    var candlesCount = await db.HistoricalCandles.CountAsync();
     return Results.Ok(new
     {
         Status = "Healthy",
-        Service = $"StockAnalytics.Api (.NET 10.0 LTS) | Spółek w bazie: {companiesCount}",
+        Service = $"StockAnalytics.Api (.NET 10 LTS) | Spółek: {companiesCount} | Świec: {candlesCount}",
         ServerTimeUtc = DateTime.UtcNow
     });
 });

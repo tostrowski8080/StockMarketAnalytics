@@ -26,9 +26,13 @@ services:
     environment:
       - ASPNETCORE_ENVIRONMENT=Development
       - ConnectionStrings__DefaultConnection=Host=market-db;Port=5432;Database=${POSTGRES_DB};Username=${POSTGRES_USER};Password=${POSTGRES_PASSWORD}
-      - MarketData__FinnhubApiKey=${FINNHUB_API_KEY}
-      - MarketData__PollingIntervalSeconds=15
+      - MarketData__StartupHistoricalMode=${STARTUP_HISTORICAL_MODE:-FromFile}
+      - MarketData__AlpacaApiKeyId=${ALPACA_API_KEY_ID}
+      - MarketData__AlpacaApiSecretKey=${ALPACA_API_SECRET_KEY}
+      - MarketData__PollingIntervalSeconds=12
       - MarketData__InitialBackfillYears=5
+    volumes:
+      - ./Backend/StockAnalytics.Api/Data:/app/Data
     ports:
       - "5000:8080"
     depends_on:
