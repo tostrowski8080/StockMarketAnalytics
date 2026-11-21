@@ -20,20 +20,24 @@ public class AuthController(AppDbContext db, IConfiguration configuration) : Con
     [HttpPost("register")]
     public async Task<ActionResult<AuthResponseDto>> Register([FromBody] AuthRequestDto request, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
-            return BadRequest(new { Message = "Podaj adres e-mail oraz hasło." });
+        if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrWhiteSpace(request.Password))
+            return BadRequest(new { Message = "Podaj nazwę użytkownika oraz hasło." });
 
-        if (request.Password.Length < 6)
-            return BadRequest(new { Message = "Hasło musi mieć co najmniej 6 znaków." });
+        var usernameClean = request.Username.Trim();
+        if (usernameClean.Length < 3)
+            return BadRequest(new { Message = "Nazwa użytkownika musi mieć co najmniej 3 znaki." });
 
-        var emailNormalized = request.Email.Trim().ToLowerInvariant();
-        bool exists = await db.AppUsers.AnyAsync(u => u.Email.ToLower() == emailNormalized, ct);
+        if (request.Password.Length < 4)
+            return BadRequest(new { Message = "Hasło musi mieć co najmniej 4 znaki." });
+
+        bool exists = await db.AppUsers.AnyAsync(u => u.Username.ToLower() == usernameClean.ToLower(), ct);
         if (exists)
-            return Conflict(new { Message = "Użytkownik o podanym adresie e-mail już istnieje." });
+            return Conflict(new { Message = "Ta nazwa użytkownika jest już zajęta." });
 
         var user = new AppUser
         {
-            Email = emailNormalized,
+            Username = usernameClean,
+            Role = "User",
             CreatedAt = DateTime.UtcNow
         };
         user.PasswordHash = _passwordHasher.HashPassword(user, request.Password);
@@ -72,17 +76,17 @@ public class AuthController(AppDbContext db, IConfiguration configuration) : Con
     [HttpPost("login")]
     public async Task<ActionResult<AuthResponseDto>> Login([FromBody] AuthRequestDto request, CancellationToken ct)
     {
-        if (string.IsNullOrWhiteSpace(request.Email) || string.IsNullOrWhiteSpace(request.Password))
-            return BadRequest(new { Message = "Podaj adres e-mail oraz hasło." });
+        if (string.IsNullOrWhiteSpace(request.Username) || string.IsNullOrWhiteSpace(request.Password))
+            return BadRequest(new { Message = "Podaj nazwę użytkownika oraz hasło." });
 
-        var emailNormalized = request.Email.Trim().ToLowerInvariant();
-        var user = await db.AppUsers.FirstOrDefaultAsync(u => u.Email.ToLower() == emailNormalized, ct);
+        var usernameClean = request.Username.Trim().ToLowerInvariant();
+        var user = await db.AppUsers.FirstOrDefaultAsync(u => u.Username.ToLower() == usernameClean, ct);
         if (user is null)
-            return Unauthorized(new { Message = "Nieprawidłowy adres e-mail lub hasło." });
+            return Unauthorized(new { Message = "Nieprawidłowy login lub hasło." });
 
         var verification = _passwordHasher.VerifyHashedPassword(user, user.PasswordHash, request.Password);
         if (verification == PasswordVerificationResult.Failed)
-            return Unauthorized(new { Message = "Nieprawidłowy adres e-mail lub hasło." });
+            return Unauthorized(new { Message = "Nieprawidłowy login lub hasło." });
 
         return Ok(GenerateJwtToken(user));
     }
@@ -98,7 +102,8 @@ public class AuthController(AppDbContext db, IConfiguration configuration) : Con
         var claims = new[]
         {
             new Claim(ClaimTypes.NameIdentifier, user.Id.ToString()),
-            new Claim(ClaimTypes.Email, user.Email)
+            new Claim(ClaimTypes.Name, user.Username),
+            new Claim(ClaimTypes.Role, user.Role)
         };
 
         var securityKey = new SymmetricSecurityKey(Encoding.UTF8.GetBytes(key));
@@ -113,6 +118,6 @@ public class AuthController(AppDbContext db, IConfiguration configuration) : Con
         );
 
         var tokenString = new JwtSecurityTokenHandler().WriteToken(tokenDescriptor);
-        return new AuthResponseDto(tokenString, user.Email, expiresAt);
+        return new AuthResponseDto(tokenString, user.Username, user.Role, expiresAt);
     }
 }

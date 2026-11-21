@@ -1,282 +1,290 @@
-import { useEffect, useState, useCallback } from 'react';
-import axios from 'axios';
-import * as signalR from '@microsoft/signalr';
+/* eslint-disable @typescript-eslint/no-explicit-any */
+import React, { useEffect, useState } from 'react';
+import { BrowserRouter, Routes, Route, NavLink, useNavigate, Navigate } from 'react-router-dom';
 import 'bootstrap/dist/css/bootstrap.min.css';
+import { MarketProvider, useMarket } from './context/MarketContext';
+import { api, type CompanyBasicItem } from './api';
+import MarketOverviewPage from './pages/MarketOverviewPage';
+import RankingsPage from './pages/RankingsPage';
+import ScreenerPage from './pages/ScreenerPage';
+import CompanyProfilePage from './pages/CompanyProfilePage';
+import ComparisonPage from './pages/ComparisonPage';
+import WatchlistsPage from './pages/WatchlistsPage';
+import AdminPage from './pages/AdminPage';
 
-interface CompanyRow {
-  ticker: string;
-  name: string;
-  sector: string;
-  currency: string;
-  isIndex: boolean;
-  currentPrice: number;
-  dailyChangePct: number;
-  weeklyChangePct: number;
-  dailyVolume: number;
-  dailyTurnover: number;
-  peRatio: number | null;
-  pbRatio: number | null;
-  evToEbitda: number | null;
-  dividendYield: number | null;
-  isHistoricalDataSynced: boolean;
-  lastUpdated: string;
-}
+function TopNavbar() {
+  const { wsConnected, lastTickTime, token, username, isAdmin, setAuthData, logout } = useMarket();
+  const [companies, setCompanies] = useState<CompanyBasicItem[]>([]);
+  const navigate = useNavigate();
 
-interface SystemStatus {
-  startupMode: string;
-  alpacaConfigured: boolean;
-  snapshotFileExists: boolean;
-  isSyncRunning: boolean;
-  syncStatusMessage: string;
-  syncProgress: { processedCount: number; totalCount: number };
-  databaseStats: {
-    companiesCount: number;
-    syncedCompaniesCount: number;
-    historicalCandlesCount: number;
-    intradayQuotesCount: number;
-    financialReportsCount: number;
-  };
-  companies: CompanyRow[];
-}
-
-export default function App() {
-  const [status, setStatus] = useState<SystemStatus | null>(null);
-  const [wsConnected, setWsConnected] = useState<boolean>(false);
-  const [lastLiveTick, setLastLiveTick] = useState<string>('Oczekiwanie na kolejny cykl workera...');
-  const [actionMsg, setActionMsg] = useState<string>('');
-
-  const fetchStatus = useCallback(() => {
-    axios.get<SystemStatus>('/api/admin/status')
-      .then(res => setStatus(res.data))
-      .catch(err => console.error('Błąd pobierania statusu:', err));
-  }, []);
+  // Kompaktowy popup logowania/rejestracji na pasku
+  const [showAuthPopup, setShowAuthPopup] = useState(false);
+  const [isRegister, setIsRegister] = useState(false);
+  const [loginInput, setLoginInput] = useState('');
+  const [passInput, setPassInput] = useState('');
+  const [authErr, setAuthErr] = useState('');
 
   useEffect(() => {
-    fetchStatus();
-    const poll = setInterval(fetchStatus, 4000);
+    api
+      .get<CompanyBasicItem[]>('/companies')
+      .then((res) => setCompanies(res.data))
+      .catch(() => {});
+  }, []);
 
-    const connection = new signalR.HubConnectionBuilder()
-      .withUrl('/hubs/market')
-      .withAutomaticReconnect()
-      .build();
-
-    connection.on('Connected', () => setWsConnected(true));
-
-    connection.on('MarketQuotesUpdated', (updates: CompanyRow[]) => {
-      setWsConnected(true);
-      setLastLiveTick(`Odebrano aktualizację dla ${updates.length} podmiotów (${new Date().toLocaleTimeString()})`);
-      setStatus(prev => {
-        if (!prev) return prev;
-        const map = new Map(updates.map(u => [u.ticker, u]));
-        return {
-          ...prev,
-          companies: prev.companies.map(c => {
-            const u = map.get(c.ticker);
-            return u ? { ...c, ...u } : c;
-          })
-        };
-      });
-    });
-
-    connection.start()
-      .then(() => setWsConnected(true))
-      .catch(() => setWsConnected(false));
-
-    return () => {
-      clearInterval(poll);
-      connection.stop();
-    };
-  }, [fetchStatus]);
-
-  const triggerSync = async (provider: string) => {
+  const handleQuickAuth = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setAuthErr('');
     try {
-      const res = await axios.post(`/api/admin/sync-history?provider=${provider}`);
-      setActionMsg(res.data.message);
-      fetchStatus();
-    } catch (e: any) {
-      setActionMsg(e.response?.data?.message || 'Błąd uruchamiania synchronizacji');
-    }
-  };
-
-  const exportSnapshot = async () => {
-    setActionMsg('Eksportowanie bazy do pliku JSON...');
-    const res = await axios.post('/api/admin/export-snapshot');
-    setActionMsg(res.data.message);
-    fetchStatus();
-  };
-
-  const importSnapshot = async () => {
-    setActionMsg('Wczytywanie danych z pliku Snapshot...');
-    try {
-      const res = await axios.post('/api/admin/import-snapshot');
-      setActionMsg(res.data.message);
-      fetchStatus();
-    } catch (e: any) {
-      setActionMsg(e.response?.data?.message || 'Brak pliku Snapshot');
+      const endpoint = isRegister ? '/auth/register' : '/auth/login';
+      const res = await api.post(endpoint, { username: loginInput, password: passInput });
+      setAuthData(res.data.token, res.data.username, res.data.role);
+      setShowAuthPopup(false);
+      setLoginInput('');
+      setPassInput('');
+    } catch (err: any) {
+      setAuthErr(err.response?.data?.message || 'Błąd logowania');
     }
   };
 
   return (
-    <div className="bg-dark text-light min-vh-100 py-4">
-      <div className="container-fluid px-4">
-        <div className="d-flex justify-content-between align-items-center mb-4 border-bottom border-secondary pb-3">
-          <div>
-            <h2 className="mb-0">Stock Market Analytics – Etap 3: Silnik Danych & Panel Admina</h2>
-            <small className="text-secondary">
-              Tryb startowy: <strong className="text-info">{status?.startupMode}</strong> | 
-              Alpaca API (USA): <strong className={status?.alpacaConfigured ? 'text-success' : 'text-warning'}>
-                {status?.alpacaConfigured ? 'Aktywne (Batch Mode)' : 'Fallback -> Yahoo Finance'}
-              </strong> | 
-              SignalR Live: <strong className={wsConnected ? 'text-success' : 'text-danger'}>
-                {wsConnected ? 'Połączono' : 'Rozłączono'}
-              </strong> ({lastLiveTick})
-            </small>
-          </div>
+    <header className="bg-black border-bottom border-secondary sticky-top">
+      <div className="d-flex align-items-center justify-content-between px-3 py-2 flex-nowrap gap-3">
+        {/* Lewa strona: Logo + Jednoliniowe menu */}
+        <div className="d-flex align-items-center flex-nowrap gap-3">
+          <NavLink
+            className="text-decoration-none fw-bold d-flex align-items-center gap-2 text-light me-2"
+            to="/"
+          >
+            <span className="badge bg-info text-dark">SPA</span>
+            <span className="fs-6 text-nowrap">StockAnalytics</span>
+          </NavLink>
+
+          <nav className="d-flex align-items-center flex-nowrap gap-3 small">
+            <NavLink
+              to="/"
+              end
+              className={({ isActive }) =>
+                `text-decoration-none text-nowrap ${isActive ? 'text-info fw-bold' : 'text-light'}`
+              }
+            >
+              Pulpit Rynku
+            </NavLink>
+            <NavLink
+              to="/rankings"
+              className={({ isActive }) =>
+                `text-decoration-none text-nowrap ${isActive ? 'text-info fw-bold' : 'text-light'}`
+              }
+            >
+              Rankingi
+            </NavLink>
+            <NavLink
+              to="/company/AAPL"
+              className={({ isActive }) =>
+                `text-decoration-none text-nowrap ${isActive ? 'text-info fw-bold' : 'text-light'}`
+              }
+            >
+              Karta Spółki
+            </NavLink>
+            <NavLink
+              to="/screener"
+              className={({ isActive }) =>
+                `text-decoration-none text-nowrap ${isActive ? 'text-info fw-bold' : 'text-light'}`
+              }
+            >
+              Skaner Spółek
+            </NavLink>
+            <NavLink
+              to="/compare"
+              className={({ isActive }) =>
+                `text-decoration-none text-nowrap ${isActive ? 'text-info fw-bold' : 'text-light'}`
+              }
+            >
+              Porównywarka
+            </NavLink>
+            <NavLink
+              to="/watchlists"
+              className={({ isActive }) =>
+                `text-decoration-none text-nowrap ${isActive ? 'text-info fw-bold' : 'text-light'}`
+              }
+            >
+              Obserwowane
+            </NavLink>
+
+            {/* Zakładka Admin widoczna TYLKO po zalogowaniu jako Admin */}
+            {isAdmin && (
+              <NavLink
+                to="/admin"
+                className={({ isActive }) =>
+                  `badge text-decoration-none text-nowrap ${
+                    isActive ? 'bg-warning text-dark' : 'bg-secondary text-warning'
+                  }`
+                }
+              >
+                Panel Admina
+              </NavLink>
+            )}
+          </nav>
         </div>
 
-        {/* Statystyki Bazy Danych */}
-        {status && (
-          <div className="row g-3 mb-4">
-            <div className="col-md-3">
-              <div className="card bg-secondary bg-opacity-25 text-white border-secondary">
-                <div className="card-body">
-                  <h6 className="text-secondary">Zsynchronizowane Spółki</h6>
-                  <h3>{status.databaseStats.syncedCompaniesCount} / {status.databaseStats.companiesCount}</h3>
-                </div>
-              </div>
-            </div>
-            <div className="col-md-3">
-              <div className="card bg-secondary bg-opacity-25 text-white border-secondary">
-                <div className="card-body">
-                  <h6 className="text-secondary">Świece Historyczne (5 lat OHLCV)</h6>
-                  <h3 className="text-info">{status.databaseStats.historicalCandlesCount.toLocaleString()}</h3>
-                </div>
-              </div>
-            </div>
-            <div className="col-md-3">
-              <div className="card bg-secondary bg-opacity-25 text-white border-secondary">
-                <div className="card-body">
-                  <h6 className="text-secondary">Notowania Sesyjne (Intraday)</h6>
-                  <h3 className="text-warning">{status.databaseStats.intradayQuotesCount.toLocaleString()}</h3>
-                </div>
-              </div>
-            </div>
-            <div className="col-md-3">
-              <div className="card bg-secondary bg-opacity-25 text-white border-secondary">
-                <div className="card-body">
-                  <h6 className="text-secondary">Raporty Finansowe (Q + FY)</h6>
-                  <h3 className="text-success">{status.databaseStats.financialReportsCount.toLocaleString()}</h3>
-                </div>
-              </div>
-            </div>
-          </div>
-        )}
+        {/* Prawa strona: Wyszukiwarka + Status SignalR + Kompaktowe Logowanie */}
+        <div className="d-flex align-items-center flex-nowrap gap-2 position-relative">
+          <select
+            className="form-select form-select-sm bg-dark text-light border-secondary py-1"
+            style={{ width: 200, fontSize: '0.8rem' }}
+            defaultValue=""
+            onChange={(e) => {
+              if (e.target.value) {
+                navigate(`/company/${encodeURIComponent(e.target.value)}`);
+              }
+            }}
+          >
+            <option value="" disabled>
+              Szukaj spółki / indeksu...
+            </option>
+            {companies.map((c) => (
+              <option key={c.ticker} value={c.ticker}>
+                {c.ticker} – {c.name}
+              </option>
+            ))}
+          </select>
 
-        {/* Panel Sterowania Administratora (Dane Historyczne & Snapshot) */}
-        <div className="card bg-secondary bg-opacity-10 text-white border-secondary mb-4">
-          <div className="card-body">
-            <h5 className="card-title mb-2">Zarządzanie Danymi Historycznymi (Na żądanie Administratora)</h5>
-            <p className="text-secondary small mb-3">
-              Status: <strong className="text-light">{status?.syncStatusMessage}</strong>
-              {actionMsg && <span className="ms-3 badge bg-info text-dark">{actionMsg}</span>}
-            </p>
-            <div className="d-flex flex-wrap gap-2">
-              <button
-                className="btn btn-primary btn-sm"
-                disabled={status?.isSyncRunning}
-                onClick={() => triggerSync('auto')}
+          <span
+            className={`badge ${wsConnected ? 'bg-success' : 'bg-danger'}`}
+            style={{ fontSize: '0.72rem' }}
+            title={lastTickTime ? `Ostatni tick: ${lastTickTime}` : 'SignalR'}
+          >
+            {wsConnected ? 'LIVE' : 'OFFLINE'}
+          </span>
+
+          {/* Sekcja konta użytkownika (mniejsza niż reszta) */}
+          {token ? (
+            <div className="d-flex align-items-center gap-1 ms-1">
+              <span
+                className={`badge ${isAdmin ? 'bg-warning text-dark' : 'bg-dark border border-secondary text-info'}`}
+                style={{ fontSize: '0.75rem' }}
               >
-                1. Pobierz pełną historię i raporty (Dual-System: Yahoo + Fallback)
-              </button>
+                {username}
+              </span>
               <button
-                className="btn btn-outline-info btn-sm"
-                disabled={status?.isSyncRunning}
-                onClick={() => triggerSync('stooq')}
+                className="btn btn-outline-secondary btn-sm py-0 px-2 text-light"
+                style={{ fontSize: '0.75rem' }}
+                onClick={logout}
               >
-                Pobierz świece z polskiego Stooq.pl (CSV)
-              </button>
-              <button
-                className="btn btn-outline-warning btn-sm"
-                disabled={status?.isSyncRunning}
-                onClick={() => triggerSync('alpaca')}
-              >
-                Pobierz świece USA z Alpaca Markets
-              </button>
-              <div className="vr mx-2 bg-secondary"></div>
-              <button
-                className="btn btn-success btn-sm"
-                disabled={status?.isSyncRunning}
-                onClick={exportSnapshot}
-              >
-                Eksportuj bazę do pliku Snapshot (initial-historical-snapshot.json)
-              </button>
-              <button
-                className="btn btn-light btn-sm"
-                disabled={status?.isSyncRunning || !status?.snapshotFileExists}
-                onClick={importSnapshot}
-              >
-                Wczytaj bazę z pliku Snapshot ({status?.snapshotFileExists ? 'Plik gotowy' : 'Brak pliku'})
+                Wyloguj
               </button>
             </div>
-          </div>
-        </div>
+          ) : (
+            <div className="d-flex align-items-center gap-1 ms-1">
+              <button
+                className="btn btn-outline-info btn-sm py-0 px-2 text-nowrap"
+                style={{ fontSize: '0.75rem' }}
+                onClick={() => {
+                  setIsRegister(false);
+                  setShowAuthPopup(!showAuthPopup);
+                  setAuthErr('');
+                }}
+              >
+                Zaloguj
+              </button>
+              <button
+                className="btn btn-outline-secondary btn-sm py-0 px-2 text-light text-nowrap"
+                style={{ fontSize: '0.75rem' }}
+                onClick={() => {
+                  setIsRegister(true);
+                  setShowAuthPopup(true);
+                  setAuthErr('');
+                }}
+              >
+                Rejestracja
+              </button>
+            </div>
+          )}
 
-        {/* Tabela podglądu notowań na żywo i wskaźników */}
-        <div className="table-responsive">
-          <table className="table table-dark table-hover table-sm align-middle border-secondary">
-            <thead>
-              <tr className="text-secondary">
-                <th>Ticker</th>
-                <th>Nazwa</th>
-                <th>Sektor</th>
-                <th className="text-end">Kurs</th>
-                <th className="text-end">Zmiana 1D</th>
-                <th className="text-end">Zmiana 1W</th>
-                <th className="text-end">Wolumen 1D</th>
-                <th className="text-end">Obrót 1D</th>
-                <th className="text-end">C/Z</th>
-                <th className="text-end">C/WK</th>
-                <th className="text-end">EV/EBITDA</th>
-                <th className="text-end">Dywidenda</th>
-                <th className="text-center">Historia</th>
-              </tr>
-            </thead>
-            <tbody>
-              {status?.companies.map(c => (
-                <tr key={c.ticker}>
-                  <td>
-                    <span className={`badge ${c.isIndex ? 'bg-warning text-dark' : 'bg-primary'}`}>
-                      {c.ticker}
-                    </span>
-                  </td>
-                  <td className="fw-semibold">{c.name}</td>
-                  <td className="text-secondary small">{c.sector}</td>
-                  <td className="text-end fw-bold">
-                    {c.currentPrice > 0 ? `${c.currentPrice.toFixed(2)} ${c.currency}` : '—'}
-                  </td>
-                  <td className={`text-end fw-semibold ${c.dailyChangePct > 0 ? 'text-success' : c.dailyChangePct < 0 ? 'text-danger' : ''}`}>
-                    {c.dailyChangePct > 0 ? '+' : ''}{c.dailyChangePct.toFixed(2)}%
-                  </td>
-                  <td className={`text-end ${c.weeklyChangePct > 0 ? 'text-success' : c.weeklyChangePct < 0 ? 'text-danger' : ''}`}>
-                    {c.weeklyChangePct > 0 ? '+' : ''}{c.weeklyChangePct.toFixed(2)}%
-                  </td>
-                  <td className="text-end">{c.dailyVolume.toLocaleString()}</td>
-                  <td className="text-end">{c.dailyTurnover > 0 ? `${(c.dailyTurnover / 1_000_000).toFixed(2)}M ${c.currency}` : '—'}</td>
-                  <td className="text-end">{c.peRatio ? c.peRatio.toFixed(2) : '—'}</td>
-                  <td className="text-end">{c.pbRatio ? c.pbRatio.toFixed(2) : '—'}</td>
-                  <td className="text-end">{c.evToEbitda ? c.evToEbitda.toFixed(2) : '—'}</td>
-                  <td className="text-end">{c.dividendYield ? `${c.dividendYield.toFixed(2)}%` : '—'}</td>
-                  <td className="text-center">
-                    {c.isHistoricalDataSynced
-                      ? <span className="badge bg-success">TAK</span>
-                      : <span className="badge bg-secondary">Tylko Live</span>}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {/* Rozwijane małe okienko logowania/rejestracji pod paskiem */}
+          {showAuthPopup && !token && (
+            <div
+              className="card bg-dark border-secondary text-light shadow-lg position-absolute end-0"
+              style={{ top: '115%', width: 260, zIndex: 1050 }}
+            >
+              <div className="card-body p-3">
+                <div className="d-flex justify-content-between align-items-center mb-2">
+                  <strong className="small text-info">
+                    {isRegister ? 'Rejestracja konta' : 'Szybkie logowanie'}
+                  </strong>
+                  <button
+                    type="button"
+                    className="btn-close btn-close-white"
+                    style={{ fontSize: '0.6rem' }}
+                    onClick={() => setShowAuthPopup(false)}
+                  />
+                </div>
+
+                {authErr && <div className="alert alert-danger py-1 px-2 small mb-2">{authErr}</div>}
+
+                <form onSubmit={handleQuickAuth}>
+                  <input
+                    type="text"
+                    className="form-control form-control-sm bg-black text-light border-secondary mb-2"
+                    placeholder="Login (np. admin)"
+                    value={loginInput}
+                    onChange={(e) => setLoginInput(e.target.value)}
+                    required
+                  />
+                  <input
+                    type="password"
+                    className="form-control form-control-sm bg-black text-light border-secondary mb-2"
+                    placeholder="Hasło (np. admin123)"
+                    value={passInput}
+                    onChange={(e) => setPassInput(e.target.value)}
+                    required
+                  />
+                  <button type="submit" className="btn btn-info btn-sm text-dark fw-bold w-100">
+                    {isRegister ? 'Zarejestruj' : 'Zaloguj się'}
+                  </button>
+                </form>
+              </div>
+            </div>
+          )}
         </div>
       </div>
-    </div>
+    </header>
+  );
+}
+
+function AdminRouteGuard({ children }: { children: React.ReactNode }) {
+  const { isAdmin } = useMarket();
+  if (!isAdmin) {
+    return <Navigate to="/" replace />;
+  }
+  return <>{children}</>;
+}
+
+export default function App() {
+  return (
+    <MarketProvider>
+      <BrowserRouter>
+        <div className="bg-dark text-light min-vh-100 w-100 d-flex flex-column">
+          <TopNavbar />
+          <main className="w-100 px-3 py-3 flex-grow-1">
+            <Routes>
+              <Route path="/" element={<MarketOverviewPage />} />
+              <Route path="/rankings" element={<RankingsPage />} />
+              <Route path="/screener" element={<ScreenerPage />} />
+              <Route path="/company/:ticker" element={<CompanyProfilePage />} />
+              <Route path="/compare" element={<ComparisonPage />} />
+              <Route path="/watchlists" element={<WatchlistsPage />} />
+              <Route
+                path="/admin"
+                element={
+                  <AdminRouteGuard>
+                    <AdminPage />
+                  </AdminRouteGuard>
+                }
+              />
+            </Routes>
+          </main>
+        </div>
+      </BrowserRouter>
+    </MarketProvider>
   );
 }

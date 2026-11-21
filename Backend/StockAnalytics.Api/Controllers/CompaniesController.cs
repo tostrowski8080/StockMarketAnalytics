@@ -56,6 +56,92 @@ public class CompaniesController(AppDbContext db) : ControllerBase
         return Ok(list);
     }
 
+    /// <summary>
+    /// Wielokryterialny Skaner Spółek (Stock Screener) – zwraca komplet wskaźników wyceny,
+    /// marż finansowych, rocznych stóp zwrotu oraz statystyk ryzyka (Beta, Zmienność, Max Drawdown).
+    /// </summary>
+    [HttpGet("screener")]
+    public async Task<ActionResult<List<ScreenerItemDto>>> GetScreenerData(CancellationToken ct)
+    {
+        var allCompanies = await db.Companies.AsNoTracking().ToListAsync(ct);
+        var stocks = allCompanies.Where(c => !c.IsIndex).OrderBy(c => c.Ticker).ToList();
+
+        var oneYearAgo = DateOnly.FromDateTime(DateTime.UtcNow.AddYears(-1));
+        var recentCandles = await db.HistoricalCandles
+            .AsNoTracking()
+            .Where(h => h.Date >= oneYearAgo)
+            .OrderBy(h => h.Date)
+            .ToListAsync(ct);
+
+        var candlesByCompany = recentCandles
+            .GroupBy(c => c.CompanyId)
+            .ToDictionary(g => g.Key, g => g.ToList());
+
+        var sp500Id = allCompanies.FirstOrDefault(c => c.Ticker == "^GSPC")?.Id ?? 0;
+        var wig20Id = allCompanies.FirstOrDefault(c => c.Ticker == "WIG20.WA")?.Id ?? 0;
+
+        var sp500Candles = candlesByCompany.GetValueOrDefault(sp500Id) ?? [];
+        var wig20Candles = candlesByCompany.GetValueOrDefault(wig20Id) ?? [];
+
+        var allReports = await db.FinancialReports
+            .AsNoTracking()
+            .OrderByDescending(r => r.ReportDate)
+            .ToListAsync(ct);
+
+        var latestReportByCompany = allReports
+            .GroupBy(r => r.CompanyId)
+            .ToDictionary(g => g.Key, g => g.First());
+
+        var result = new List<ScreenerItemDto>(stocks.Count);
+
+        foreach (var s in stocks)
+        {
+            var sCandles = candlesByCompany.GetValueOrDefault(s.Id) ?? [];
+            var benchCandles = s.Currency == "PLN" ? wig20Candles : sp500Candles;
+
+            var risk = RiskStatisticsCalculator.Calculate(sCandles, benchCandles);
+
+            decimal? netMargin = null;
+            decimal? debtToEquity = null;
+
+            if (latestReportByCompany.TryGetValue(s.Id, out var rep))
+            {
+                if (rep.Revenue > 0)
+                    netMargin = Math.Round((rep.NetIncome / rep.Revenue) * 100m, 2);
+
+                if (rep.TotalEquity > 0)
+                    debtToEquity = Math.Round(rep.TotalDebt / rep.TotalEquity, 2);
+            }
+
+            result.Add(new ScreenerItemDto(
+                Ticker: s.Ticker,
+                Name: s.Name,
+                Sector: s.Sector,
+                Currency: s.Currency,
+                CurrentPrice: s.CurrentPrice,
+                DailyChangePct: s.DailyChangePct,
+                WeeklyChangePct: s.WeeklyChangePct,
+                Return1YPct: risk.Return1YPct,
+                MarketCap: s.MarketCap,
+                DailyTurnover: s.DailyTurnover,
+                PeRatio: s.PeRatio,
+                PbRatio: s.PbRatio,
+                EvToEbitda: s.EvToEbitda,
+                DividendYield: s.DividendYield,
+                NetMarginPct: netMargin,
+                DebtToEquityRatio: debtToEquity,
+                VolatilityPct: risk.VolatilityPct,
+                Beta: risk.Beta,
+                MaxDrawdownPct: risk.MaxDrawdownPct
+            ));
+        }
+
+        return Ok(result);
+    }
+
+    /// <summary>
+    /// Zwraca szczegółową kartę spółki wraz z wyliczonymi metrykami statystycznymi (Zmienność, Beta, Max Drawdown) i benchmarkiem sektora.
+    /// </summary>
     [HttpGet("{ticker}")]
     public async Task<ActionResult<CompanyProfileResponseDto>> GetCompanyProfile(string ticker, CancellationToken ct)
     {
@@ -67,11 +153,11 @@ public class CompaniesController(AppDbContext db) : ControllerBase
         if (company is null)
             return NotFound(new { Message = $"Nie znaleziono spółki o symbolu {decodedTicker}." });
 
-        // Zakres 52-tygodniowy (ostatni rok ze świec historycznych)
         var oneYearAgo = DateOnly.FromDateTime(DateTime.UtcNow.AddYears(-1));
         var yearCandles = await db.HistoricalCandles
             .AsNoTracking()
             .Where(h => h.CompanyId == company.Id && h.Date >= oneYearAgo)
+            .OrderBy(h => h.Date)
             .ToListAsync(ct);
 
         decimal high52 = yearCandles.Count > 0 ? Math.Max(company.DailyHigh, yearCandles.Max(c => c.High)) : company.DailyHigh;
@@ -79,7 +165,31 @@ public class CompaniesController(AppDbContext db) : ControllerBase
             ? (company.DailyLow > 0 ? Math.Min(company.DailyLow, yearCandles.Min(c => c.Low)) : yearCandles.Min(c => c.Low))
             : company.DailyLow;
 
-        // Wyliczenie średnich wskaźników wyceny dla całego sektora (Benchmark branżowy)
+        // Pobranie świec indeksu referencyjnego do wyliczenia współczynnika Beta
+        string benchTicker = company.Currency == "PLN" ? "WIG20.WA" : "^GSPC";
+        var benchEntity = await db.Companies.AsNoTracking().FirstOrDefaultAsync(c => c.Ticker == benchTicker, ct);
+        var benchCandles = benchEntity is not null
+            ? await db.HistoricalCandles
+                .AsNoTracking()
+                .Where(h => h.CompanyId == benchEntity.Id && h.Date >= oneYearAgo)
+                .OrderBy(h => h.Date)
+                .ToListAsync(ct)
+            : [];
+
+        var riskMetrics = RiskStatisticsCalculator.Calculate(yearCandles, benchCandles);
+
+        // Marża netto z ostatniego raportu
+        var latestReport = await db.FinancialReports
+            .AsNoTracking()
+            .Where(r => r.CompanyId == company.Id)
+            .OrderByDescending(r => r.ReportDate)
+            .FirstOrDefaultAsync(ct);
+
+        decimal? netMargin = latestReport is not null && latestReport.Revenue > 0
+            ? Math.Round((latestReport.NetIncome / latestReport.Revenue) * 100m, 2)
+            : null;
+
+        // Wyliczenie średnich wskaźników wyceny dla całego sektora
         var sectorPeers = await db.Companies
             .AsNoTracking()
             .Where(c => !c.IsIndex && c.Sector == company.Sector)
@@ -123,6 +233,12 @@ public class CompaniesController(AppDbContext db) : ControllerBase
             DividendYield: company.DividendYield,
             High52Week: high52,
             Low52Week: low52,
+            Return1YPct: riskMetrics.Return1YPct,
+            VolatilityPct: riskMetrics.VolatilityPct,
+            Beta: riskMetrics.Beta,
+            MaxDrawdownPct: riskMetrics.MaxDrawdownPct,
+            NetMarginPct: netMargin,
+            BenchmarkTicker: benchTicker,
             LastUpdated: company.LastUpdated,
             SectorBenchmark: benchmark
         ));
@@ -144,7 +260,6 @@ public class CompaniesController(AppDbContext db) : ControllerBase
 
         string normalizedRange = range.ToLowerInvariant();
 
-        // Dla 1d oraz 5d zwracamy gęste notowania z tabeli IntradayQuotes
         if (normalizedRange is "1d" or "5d")
         {
             int daysBack = normalizedRange == "1d" ? 2 : 7;
@@ -189,7 +304,6 @@ public class CompaniesController(AppDbContext db) : ControllerBase
             }
         }
 
-        // Dla zakresów 1m, 3m, 1y, 5y (lub jako fallback dla 1d/5d, jeśli brak Intraday) pobieramy świece dzienne
         var startDate = normalizedRange switch
         {
             "1d" => DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-7)),
@@ -251,7 +365,6 @@ public class CompaniesController(AppDbContext db) : ControllerBase
         {
             var curr = reports[i];
 
-            // Szukamy raportu bazowego sprzed roku (do wyliczenia dynamiki YoY %)
             var prevYearReport = normalizedPeriod == "FY"
                 ? reports.FirstOrDefault(r => r.FiscalYear == curr.FiscalYear - 1)
                 : reports.FirstOrDefault(r => r.FiscalYear == curr.FiscalYear - 1 && r.FiscalQuarter == curr.FiscalQuarter);

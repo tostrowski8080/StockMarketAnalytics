@@ -1,4 +1,5 @@
-﻿using Microsoft.AspNetCore.Mvc;
+﻿using Microsoft.AspNetCore.Authorization;
+using Microsoft.AspNetCore.Mvc;
 using Microsoft.EntityFrameworkCore;
 using StockAnalytics.Api.Data;
 using StockAnalytics.Api.Services;
@@ -7,6 +8,7 @@ namespace StockAnalytics.Api.Controllers;
 
 [ApiController]
 [Route("api/admin")]
+[Authorize(Roles = "Admin")]
 public class AdminDataController(
     AppDbContext db,
     HistoricalDataManager historicalManager,

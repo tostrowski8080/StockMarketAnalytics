@@ -1,5 +1,6 @@
 ﻿namespace StockAnalytics.Api.Services;
 
+// --- 1. Przegląd rynku i Rankingi ---
 public record IndexCardDto(
     string Ticker,
     string Name,
@@ -58,6 +59,7 @@ public record MarketRankingsResponseDto(
     List<RankingItemDto> MostActive
 );
 
+// --- 2. Szczegółowa Karta Spółki ---
 public record SectorBenchmarkDto(
     string Sector,
     int PeerCount,
@@ -91,6 +93,13 @@ public record CompanyProfileResponseDto(
     decimal? DividendYield,
     decimal High52Week,
     decimal Low52Week,
+    // Metryki statystyczne i ryzyka
+    decimal Return1YPct,
+    decimal VolatilityPct,
+    decimal Beta,
+    decimal MaxDrawdownPct,
+    decimal? NetMarginPct,
+    string BenchmarkTicker,
     DateTime LastUpdated,
     SectorBenchmarkDto SectorBenchmark
 );
@@ -123,6 +132,30 @@ public record FinancialReportItemDto(
     decimal? DebtToEquityRatio
 );
 
+// --- 3. Wielokryterialny Skaner Spółek (Stock Screener) ---
+public record ScreenerItemDto(
+    string Ticker,
+    string Name,
+    string Sector,
+    string Currency,
+    decimal CurrentPrice,
+    decimal DailyChangePct,
+    decimal WeeklyChangePct,
+    decimal Return1YPct,
+    decimal MarketCap,
+    decimal DailyTurnover,
+    decimal? PeRatio,
+    decimal? PbRatio,
+    decimal? EvToEbitda,
+    decimal? DividendYield,
+    decimal? NetMarginPct,
+    decimal? DebtToEquityRatio,
+    decimal VolatilityPct,
+    decimal Beta,
+    decimal MaxDrawdownPct
+);
+
+// --- 4. Porównywarka Spółek ---
 public record ComparisonCompanyMetaDto(
     string Ticker,
     string Name,
@@ -135,20 +168,28 @@ public record ComparisonCompanyMetaDto(
     decimal? PeRatio,
     decimal? PbRatio,
     decimal? EvToEbitda,
-    decimal? DividendYield
+    decimal? DividendYield,
+    decimal? NetMarginPct,
+    decimal VolatilityPct,
+    decimal Beta,
+    decimal MaxDrawdownPct
 );
 
 public record ComparisonResponseDto(
     string Range,
     string FinancialPeriod,
     List<ComparisonCompanyMetaDto> Companies,
+    // Baza 0% (względna stopa zwrotu: np. +15.2%)
     List<Dictionary<string, object>> NormalizedPriceSeries,
+    // Baza 100% (indeksowana od 100 pkt: np. 115.2%)
+    List<Dictionary<string, object>> Indexed100PriceSeries,
     List<Dictionary<string, object>> FinancialSeries
 );
 
-public record AuthRequestDto(string Email, string Password);
+// --- 5. Użytkownik i Watchlisty ---
+public record AuthRequestDto(string Username, string Password);
 
-public record AuthResponseDto(string Token, string Email, DateTime ExpiresAtUtc);
+public record AuthResponseDto(string Token, string Username, string Role, DateTime ExpiresAtUtc);
 
 public record WatchlistCreateUpdateDto(string Name);
 

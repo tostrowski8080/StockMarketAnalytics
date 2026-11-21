@@ -1,4 +1,5 @@
 ﻿using System.Text.Json;
+using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
 using StockAnalytics.Api.Entities;
 
@@ -19,9 +20,29 @@ public static class DbSeeder
         using var scope = serviceProvider.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
-        logger.LogInformation("Weryfikacja i aplikowanie migracji bazy danych PostgreSQL...");
+        // 1. Automatyczne utworzenie schematu bazy danych PostgreSQL
+        logger.LogInformation("Weryfikacja i tworzenie schematu bazy danych PostgreSQL...");
         await dbContext.Database.EnsureCreatedAsync();
 
+        // 2. Utworzenie domyślnego konta Administratora (login: admin, hasło: admin123)
+        bool adminExists = await dbContext.AppUsers.AnyAsync(u => u.Username.ToLower() == "admin");
+        if (!adminExists)
+        {
+            var hasher = new PasswordHasher<AppUser>();
+            var adminUser = new AppUser
+            {
+                Username = "admin",
+                Role = "Admin",
+                CreatedAt = DateTime.UtcNow
+            };
+            adminUser.PasswordHash = hasher.HashPassword(adminUser, "admin123");
+
+            dbContext.AppUsers.Add(adminUser);
+            await dbContext.SaveChangesAsync();
+            logger.LogInformation("Utworzono domyślne konto administratora (username: admin).");
+        }
+
+        // 3. Sprawdzenie i uzupełnienie słownika spółek na podstawie pliku seed-companies.json
         var seedFilePath = Path.Combine(AppContext.BaseDirectory, "Data", "seed-companies.json");
         if (!File.Exists(seedFilePath))
         {
@@ -61,10 +82,6 @@ public static class DbSeeder
             await dbContext.Companies.AddRangeAsync(newCompanies);
             await dbContext.SaveChangesAsync();
             logger.LogInformation("Zainicjalizowano słownik spółek: dodano {Count} nowych podmiotów.", newCompanies.Count);
-        }
-        else
-        {
-            logger.LogInformation("Słownik spółek w bazie danych jest już aktualny ({Count} podmiotów).", existingTickers.Count);
         }
     }
 }

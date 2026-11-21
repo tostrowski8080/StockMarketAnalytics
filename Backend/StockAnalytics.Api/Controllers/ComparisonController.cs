@@ -44,9 +44,16 @@ public class ComparisonController(AppDbContext db) : ControllerBase
             _ => DateOnly.FromDateTime(DateTime.UtcNow.AddYears(-5))
         };
 
-        var companyIds = companies.Select(c => c.Id).ToList();
+        var benchmarks = await db.Companies
+            .AsNoTracking()
+            .Where(c => c.Ticker == "^GSPC" || c.Ticker == "WIG20.WA")
+            .ToListAsync(ct);
 
-        // 1. Pobieranie świec historycznych i normalizacja do wspólnej skali procentowej (0% w punkcie startowym)
+        var sp500Id = benchmarks.FirstOrDefault(b => b.Ticker == "^GSPC")?.Id ?? 0;
+        var wig20Id = benchmarks.FirstOrDefault(b => b.Ticker == "WIG20.WA")?.Id ?? 0;
+
+        var companyIds = companies.Select(c => c.Id).Union([sp500Id, wig20Id]).ToList();
+
         var candles = await db.HistoricalCandles
             .AsNoTracking()
             .Where(h => companyIds.Contains(h.CompanyId) && h.Date >= startDate)
@@ -57,12 +64,21 @@ public class ComparisonController(AppDbContext db) : ControllerBase
             .GroupBy(c => c.CompanyId)
             .ToDictionary(g => g.Key, g => g.OrderBy(x => x.Date).ToList());
 
+        var sp500Candles = candlesByCompany.GetValueOrDefault(sp500Id) ?? [];
+        var wig20Candles = candlesByCompany.GetValueOrDefault(wig20Id) ?? [];
+
         var basePrices = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
         var periodReturns = new Dictionary<string, decimal>(StringComparer.OrdinalIgnoreCase);
+        var riskByTicker = new Dictionary<string, CompanyRiskMetrics>(StringComparer.OrdinalIgnoreCase);
 
         foreach (var comp in companies)
         {
-            if (candlesByCompany.TryGetValue(comp.Id, out var compCandles) && compCandles.Count > 0)
+            var compCandles = candlesByCompany.GetValueOrDefault(comp.Id) ?? [];
+            var benchCandles = comp.Currency == "PLN" ? wig20Candles : sp500Candles;
+
+            riskByTicker[comp.Ticker] = RiskStatisticsCalculator.Calculate(compCandles, benchCandles);
+
+            if (compCandles.Count > 0)
             {
                 decimal firstClose = compCandles.First().Close;
                 decimal lastClose = compCandles.Last().Close;
@@ -78,16 +94,23 @@ public class ComparisonController(AppDbContext db) : ControllerBase
             }
         }
 
-        var allDates = candles.Select(c => c.Date).Distinct().OrderBy(d => d).ToList();
+        var selectedIdsSet = companies.Select(c => c.Id).ToHashSet();
+        var allDates = candles
+            .Where(c => selectedIdsSet.Contains(c.CompanyId))
+            .Select(c => c.Date)
+            .Distinct()
+            .OrderBy(d => d)
+            .ToList();
+
         var lastKnownReturn = companies.ToDictionary(c => c.Ticker, _ => 0m, StringComparer.OrdinalIgnoreCase);
 
         var normalizedPriceSeries = new List<Dictionary<string, object>>();
+        var indexed100PriceSeries = new List<Dictionary<string, object>>();
+
         foreach (var date in allDates)
         {
-            var row = new Dictionary<string, object>
-            {
-                ["date"] = date.ToString("yyyy-MM-dd")
-            };
+            var rowBase0 = new Dictionary<string, object> { ["date"] = date.ToString("yyyy-MM-dd") };
+            var rowBase100 = new Dictionary<string, object> { ["date"] = date.ToString("yyyy-MM-dd") };
 
             foreach (var comp in companies)
             {
@@ -100,17 +123,18 @@ public class ComparisonController(AppDbContext db) : ControllerBase
                         lastKnownReturn[comp.Ticker] = retPct;
                     }
                 }
-                row[comp.Ticker] = lastKnownReturn[comp.Ticker];
+                rowBase0[comp.Ticker] = lastKnownReturn[comp.Ticker];
+                rowBase100[comp.Ticker] = Math.Round(100m + lastKnownReturn[comp.Ticker], 2);
             }
 
-            normalizedPriceSeries.Add(row);
+            normalizedPriceSeries.Add(rowBase0);
+            indexed100PriceSeries.Add(rowBase100);
         }
 
-        // 2. Zestawienie sprawozdań finansowych wybranych spółek na wspólnej osi czasu (Q lub FY)
         string normPeriod = string.Equals(financialPeriod, "Q", StringComparison.OrdinalIgnoreCase) ? "Q" : "FY";
         var reports = await db.FinancialReports
             .AsNoTracking()
-            .Where(r => companyIds.Contains(r.CompanyId) && r.PeriodType == normPeriod)
+            .Where(r => selectedIdsSet.Contains(r.CompanyId) && r.PeriodType == normPeriod)
             .OrderBy(r => r.FiscalYear)
             .ThenBy(r => r.FiscalQuarter)
             .ToListAsync(ct);
@@ -126,17 +150,13 @@ public class ComparisonController(AppDbContext db) : ControllerBase
         var financialSeries = new List<Dictionary<string, object>>();
         foreach (var grp in groupedPeriods)
         {
-            var row = new Dictionary<string, object>
-            {
-                ["period"] = grp.Key
-            };
+            var row = new Dictionary<string, object> { ["period"] = grp.Key };
 
             foreach (var rep in grp)
             {
                 if (!companyById.TryGetValue(rep.CompanyId, out var comp))
                     continue;
 
-                // Kwoty wyrażone w milionach (M) dla czytelności wspólnego wykresu
                 row[$"{comp.Ticker}_revenue"] = Math.Round(rep.Revenue / 1_000_000m, 2);
                 row[$"{comp.Ticker}_netIncome"] = Math.Round(rep.NetIncome / 1_000_000m, 2);
                 row[$"{comp.Ticker}_ebitda"] = Math.Round(rep.Ebitda / 1_000_000m, 2);
@@ -149,26 +169,43 @@ public class ComparisonController(AppDbContext db) : ControllerBase
             financialSeries.Add(row);
         }
 
-        var metaDtos = companies.Select(c => new ComparisonCompanyMetaDto(
-            Ticker: c.Ticker,
-            Name: c.Name,
-            Sector: c.Sector,
-            Currency: c.Currency,
-            CurrentPrice: c.CurrentPrice,
-            DailyChangePct: c.DailyChangePct,
-            PeriodReturnPct: periodReturns.GetValueOrDefault(c.Ticker, 0m),
-            MarketCap: c.MarketCap,
-            PeRatio: c.PeRatio,
-            PbRatio: c.PbRatio,
-            EvToEbitda: c.EvToEbitda,
-            DividendYield: c.DividendYield
-        )).ToList();
+        var latestReportByComp = reports
+            .GroupBy(r => r.CompanyId)
+            .ToDictionary(g => g.Key, g => g.Last());
+
+        var metaDtos = companies.Select(c =>
+        {
+            var risk = riskByTicker.GetValueOrDefault(c.Ticker, new CompanyRiskMetrics(0m, 0m, 1m, 0m));
+            decimal? netMargin = latestReportByComp.TryGetValue(c.Id, out var lr) && lr.Revenue > 0
+                ? Math.Round((lr.NetIncome / lr.Revenue) * 100m, 2)
+                : null;
+
+            return new ComparisonCompanyMetaDto(
+                Ticker: c.Ticker,
+                Name: c.Name,
+                Sector: c.Sector,
+                Currency: c.Currency,
+                CurrentPrice: c.CurrentPrice,
+                DailyChangePct: c.DailyChangePct,
+                PeriodReturnPct: periodReturns.GetValueOrDefault(c.Ticker, 0m),
+                MarketCap: c.MarketCap,
+                PeRatio: c.PeRatio,
+                PbRatio: c.PbRatio,
+                EvToEbitda: c.EvToEbitda,
+                DividendYield: c.DividendYield,
+                NetMarginPct: netMargin,
+                VolatilityPct: risk.VolatilityPct,
+                Beta: risk.Beta,
+                MaxDrawdownPct: risk.MaxDrawdownPct
+            );
+        }).ToList();
 
         return Ok(new ComparisonResponseDto(
             Range: range,
             FinancialPeriod: normPeriod,
             Companies: metaDtos,
             NormalizedPriceSeries: normalizedPriceSeries,
+            Indexed100PriceSeries: indexed100PriceSeries,
             FinancialSeries: financialSeries
         ));
     }
