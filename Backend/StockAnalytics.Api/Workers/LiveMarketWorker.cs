@@ -1,47 +1,52 @@
 ﻿using Microsoft.AspNetCore.SignalR;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using StockAnalytics.Api.Configuration;
 using StockAnalytics.Api.Data;
+using StockAnalytics.Api.Dtos;
 using StockAnalytics.Api.Entities;
 using StockAnalytics.Api.Hubs;
 using StockAnalytics.Api.Services;
+using StockAnalytics.Api.Services.Providers;
 
 namespace StockAnalytics.Api.Workers;
 
 public class LiveMarketWorker(
     IServiceScopeFactory scopeFactory,
-    YahooFinanceService yahooService,
-    AlpacaMarketService alpacaService,
+    IEnumerable<ILiveQuoteProvider> liveProviders,
     HistoricalDataManager historicalManager,
     IHubContext<MarketHub> hubContext,
-    IConfiguration configuration,
+    IOptions<MarketDataOptions> options,
     ILogger<LiveMarketWorker> logger) : BackgroundService
 {
-    private int _roundRobinIndex = 0;
+    private int _roundRobinIndex;
+    private DateTime _lastRolloverUtc = DateTime.MinValue;
 
     protected override async Task ExecuteAsync(CancellationToken stoppingToken)
     {
-        // 1. Sprawdzenie wybranego trybu inicjalizacji przy starcie ("FromFile", "FromApiIfEmpty", "None")
         await historicalManager.InitializeOnStartupAsync(stoppingToken);
 
-        int intervalSeconds = configuration.GetValue<int>("MarketData:PollingIntervalSeconds", 12);
-        logger.LogInformation("LiveMarketWorker uruchomiony (interwał pętli: {Sec}s, Alpaca skonfigurowana: {Alpaca}).",
-            intervalSeconds, alpacaService.IsConfigured);
+        int intervalSeconds = options.Value.PollingIntervalSeconds;
+        logger.LogInformation("LiveMarketWorker uruchomiony.");
 
         using var timer = new PeriodicTimer(TimeSpan.FromSeconds(intervalSeconds));
 
         while (!stoppingToken.IsCancellationRequested)
         {
-            try
+            if (!historicalManager.IsSyncRunning)
             {
-                await CollectLiveQuotesCycleAsync(stoppingToken);
-            }
-            catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
-            {
-                break;
-            }
-            catch (Exception ex)
-            {
-                logger.LogWarning("Błąd w cyklu LiveMarketWorker: {Message}", ex.Message);
+                try
+                {
+                    await CollectLiveQuotesCycleAsync(stoppingToken);
+                }
+                catch (OperationCanceledException) when (stoppingToken.IsCancellationRequested)
+                {
+                    break;
+                }
+                catch (Exception ex)
+                {
+                    logger.LogWarning("Błąd w cyklu LiveMarketWorker: {Message}", ex.Message);
+                }
             }
 
             await timer.WaitForNextTickAsync(stoppingToken);
@@ -54,80 +59,90 @@ public class LiveMarketWorker(
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
         var companies = await db.Companies.OrderBy(c => c.Id).ToListAsync(ct);
-        if (companies.Count == 0)
-            return;
+        if (companies.Count == 0) return;
 
         var updatedDtos = new List<LiveQuoteBroadcastDto>();
+        var handledByBatch = new HashSet<int>();
 
-        // A. TRYB REAL-TIME AMERICAN: Jeśli skonfigurowano klucze Alpaca, pobierz wszystkie spółki USA w 1 zapytaniu paczkowym
-        if (alpacaService.IsConfigured)
+        foreach (var batchProvider in liveProviders.Where(p => p.IsAvailable && p.SupportsBatch))
         {
-            var usCompanies = companies.Where(c => !c.IsIndex && c.Currency == "USD").ToList();
-            var snapshots = await alpacaService.GetBatchSnapshotsAsync(usCompanies.Select(c => c.Ticker), ct);
+            var targets = companies.Where(batchProvider.CanHandle).ToList();
+            if (targets.Count == 0) continue;
 
-            foreach (var company in usCompanies)
+            var fetched = await batchProvider.GetLiveQuotesAsync(targets.Select(c => c.Ticker), ct);
+            foreach (var company in targets)
             {
-                if (snapshots.TryGetValue(company.Ticker, out var quote))
+                if (fetched.TryGetValue(company.Ticker, out var result))
                 {
-                    await ProcessAndSaveLiveQuoteAsync(db, company, quote, [], ct);
+                    await ProcessAndSaveLiveQuoteAsync(db, company, result, ct);
                     updatedDtos.Add(MapToBroadcastDto(company));
+                    handledByBatch.Add(company.Id);
                 }
             }
         }
 
-        // B. TRYB REAL-TIME POLISH + INDEKSY (+ USA, jeśli brak kluczy Alpaca):
-        // Pobieramy w kolejce Round-Robin po 5 podmiotów na cykl z Yahoo Finance, aby odświeżać płynnie i bez blokad IP
-        var queueTargets = alpacaService.IsConfigured
-            ? companies.Where(c => c.IsIndex || c.Currency == "PLN").ToList()
-            : companies;
+        var sequentialProviders = liveProviders.Where(p => p.IsAvailable && !p.SupportsBatch).ToList();
+        var queueTargets = companies.Where(c => !handledByBatch.Contains(c.Id)).ToList();
 
-        int batchSize = Math.Min(5, queueTargets.Count);
-        for (int i = 0; i < batchSize; i++)
+        if (sequentialProviders.Count > 0 && queueTargets.Count > 0)
         {
-            var target = queueTargets[(_roundRobinIndex + i) % queueTargets.Count];
-            var (quote, todayPoints) = await yahooService.GetLiveQuoteAndIntradayAsync(target.Ticker, ct);
+            int batchSize = Math.Min(4, queueTargets.Count);
+            var selectedTargets = Enumerable.Range(0, batchSize)
+                .Select(i => queueTargets[(_roundRobinIndex + i) % queueTargets.Count])
+                .ToList();
 
-            if (quote is not null)
+            var remaining = new List<Company>(selectedTargets);
+            foreach (var provider in sequentialProviders)
             {
-                await ProcessAndSaveLiveQuoteAsync(db, target, quote, todayPoints, ct);
-                updatedDtos.Add(MapToBroadcastDto(target));
+                if (remaining.Count == 0) break;
+                var eligible = remaining.Where(provider.CanHandle).ToList();
+                if (eligible.Count == 0) continue;
+
+                var fetched = await provider.GetLiveQuotesAsync(eligible.Select(c => c.Ticker), ct);
+                foreach (var target in eligible)
+                {
+                    if (fetched.TryGetValue(target.Ticker, out var result))
+                    {
+                        await ProcessAndSaveLiveQuoteAsync(db, target, result, ct);
+                        updatedDtos.Add(MapToBroadcastDto(target));
+                        remaining.Remove(target);
+                    }
+                }
             }
+
+            _roundRobinIndex = (_roundRobinIndex + batchSize) % queueTargets.Count;
         }
 
-        _roundRobinIndex = (_roundRobinIndex + batchSize) % Math.Max(1, queueTargets.Count);
+        if ((DateTime.UtcNow - _lastRolloverUtc).TotalHours >= 1)
+        {
+            foreach (var company in companies)
+                await ValuationCalculator.RolloverIntradayToHistoricalCandlesAsync(db, company.Id, ct);
+
+            _lastRolloverUtc = DateTime.UtcNow;
+        }
 
         if (updatedDtos.Count > 0)
         {
             await db.SaveChangesAsync(ct);
-
-            // Wypchnięcie zaktualizowanych kursów na żywo przez WebSocket (SignalR) do wszystkich otwartych przeglądarek
             await hubContext.Clients.All.SendAsync("MarketQuotesUpdated", updatedDtos, ct);
         }
     }
 
     private static async Task ProcessAndSaveLiveQuoteAsync(
-        AppDbContext db,
-        Company company,
-        LiveQuoteData quote,
-        List<IntradayPointData> todayPoints,
-        CancellationToken ct)
+            AppDbContext db, Company company, LiveQuoteFetchResult result, CancellationToken ct)
     {
-        var reports = await db.FinancialReports
-            .Where(r => r.CompanyId == company.Id)
-            .ToListAsync(ct);
+        var reports = await db.FinancialReports.Where(r => r.CompanyId == company.Id).ToListAsync(ct);
+        ValuationCalculator.ApplyLiveQuoteToCompany(company, result.Quote, reports);
 
-        ValuationCalculator.ApplyLiveQuoteToCompany(company, quote, reports);
-
-        // Dopisanie nowych punktów z dzisiejszej sesji do tabeli IntradayQuotes
         var existingTimestamps = await db.IntradayQuotes
-            .Where(q => q.CompanyId == company.Id && q.Timestamp >= DateTime.UtcNow.AddDays(-2))
+            .Where(q => q.CompanyId == company.Id)
             .Select(q => q.Timestamp)
             .ToHashSetAsync(ct);
 
-        if (todayPoints.Count > 0)
+        if (result.IntradayPoints.Count > 0)
         {
-            var newPoints = todayPoints
-                .Where(p => !existingTimestamps.Contains(p.TimestampUtc))
+            var newPoints = result.IntradayPoints
+                .Where(p => existingTimestamps.Add(p.TimestampUtc))
                 .Select(p => new IntradayQuote
                 {
                     CompanyId = company.Id,
@@ -142,39 +157,26 @@ public class LiveMarketWorker(
         }
         else
         {
-            // Zaokrąglenie znacznika czasu do minuty dla pojedynczego ticku
-            var minuteTimestamp = new DateTime(
-                quote.TimestampUtc.Year, quote.TimestampUtc.Month, quote.TimestampUtc.Day,
-                quote.TimestampUtc.Hour, quote.TimestampUtc.Minute, 0, DateTimeKind.Utc);
+            var minuteTs = new DateTime(
+                result.Quote.TimestampUtc.Year, result.Quote.TimestampUtc.Month, result.Quote.TimestampUtc.Day,
+                result.Quote.TimestampUtc.Hour, result.Quote.TimestampUtc.Minute, 0, DateTimeKind.Utc);
 
-            if (!existingTimestamps.Contains(minuteTimestamp))
+            if (existingTimestamps.Add(minuteTs))
             {
                 await db.IntradayQuotes.AddAsync(new IntradayQuote
                 {
                     CompanyId = company.Id,
-                    Timestamp = minuteTimestamp,
-                    Price = quote.CurrentPrice,
-                    Volume = quote.DailyVolume
+                    Timestamp = minuteTs,
+                    Price = result.Quote.CurrentPrice,
+                    Volume = result.Quote.DailyVolume
                 }, ct);
             }
         }
 
-        // Automatyczna konwersja starszych dni z IntradayQuotes na dzienne świece HistoricalCandles
-        await ValuationCalculator.RolloverIntradayToHistoricalCandlesAsync(db, company.Id, ct);
         await ValuationCalculator.UpdateWeeklyMetricsAsync(db, company, ct);
     }
 
     private static LiveQuoteBroadcastDto MapToBroadcastDto(Company c) => new(
-        Ticker: c.Ticker,
-        Name: c.Name,
-        Currency: c.Currency,
-        IsIndex: c.IsIndex,
-        CurrentPrice: c.CurrentPrice,
-        DailyChangePct: c.DailyChangePct,
-        WeeklyChangePct: c.WeeklyChangePct,
-        DailyVolume: c.DailyVolume,
-        DailyTurnover: c.DailyTurnover,
-        PeRatio: c.PeRatio,
-        LastUpdated: c.LastUpdated
-    );
+        c.Ticker, c.Name, c.Currency, c.IsIndex, c.CurrentPrice,
+        c.DailyChangePct, c.WeeklyChangePct, c.DailyVolume, c.DailyTurnover, c.PeRatio, c.LastUpdated);
 }

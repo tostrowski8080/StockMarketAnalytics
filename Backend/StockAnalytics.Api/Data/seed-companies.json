@@ -1,14 +1,14 @@
 [
   {
     "ticker": "^GSPC",
-    "name": "S&P 500 Index",
+    "name": "S&P 500",
     "sector": "Index",
     "currency": "USD",
     "isIndex": true
   },
   {
     "ticker": "^NDX",
-    "name": "NASDAQ-100 Index",
+    "name": "NASDAQ-100",
     "sector": "Index",
     "currency": "USD",
     "isIndex": true
@@ -21,10 +21,10 @@
     "isIndex": true
   },
   {
-    "ticker": "WIG20.WA",
-    "name": "WIG20 Index (GPW Warszawa)",
+    "ticker": "^GDAXI",
+    "name": "DAX (Frankfurt)",
     "sector": "Index",
-    "currency": "PLN",
+    "currency": "EUR",
     "isIndex": true
   },
 
@@ -50,22 +50,8 @@
     "isIndex": false
   },
   {
-    "ticker": "GOOGL",
-    "name": "Alphabet Inc.",
-    "sector": "Technology",
-    "currency": "USD",
-    "isIndex": false
-  },
-  {
-    "ticker": "META",
-    "name": "Meta Platforms, Inc.",
-    "sector": "Technology",
-    "currency": "USD",
-    "isIndex": false
-  },
-  {
-    "ticker": "AMD",
-    "name": "Advanced Micro Devices, Inc.",
+    "ticker": "AVGO",
+    "name": "Broadcom Inc.",
     "sector": "Technology",
     "currency": "USD",
     "isIndex": false
@@ -77,39 +63,314 @@
     "currency": "USD",
     "isIndex": false
   },
+  {
+    "ticker": "AMD",
+    "name": "Advanced Micro Devices",
+    "sector": "Technology",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "CRM",
+    "name": "Salesforce Inc.",
+    "sector": "Technology",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "ADBE",
+    "name": "Adobe Inc.",
+    "sector": "Technology",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "CSCO",
+    "name": "Cisco Systems Inc.",
+    "sector": "Technology",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "IBM",
+    "name": "International Business Machines",
+    "sector": "Technology",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "QCOM",
+    "name": "Qualcomm Incorporated",
+    "sector": "Technology",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "INTC",
+    "name": "Intel Corporation",
+    "sector": "Technology",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "TXN",
+    "name": "Texas Instruments Inc.",
+    "sector": "Technology",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "INTU",
+    "name": "Intuit Inc.",
+    "sector": "Technology",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "NOW",
+    "name": "ServiceNow Inc.",
+    "sector": "Technology",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "AMAT",
+    "name": "Applied Materials Inc.",
+    "sector": "Technology",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "MU",
+    "name": "Micron Technology Inc.",
+    "sector": "Technology",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "LRCX",
+    "name": "Lam Research Corporation",
+    "sector": "Technology",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "KLAC",
+    "name": "KLA Corporation",
+    "sector": "Technology",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "PANW",
+    "name": "Palo Alto Networks Inc.",
+    "sector": "Technology",
+    "currency": "USD",
+    "isIndex": false
+  },
+
+  {
+    "ticker": "GOOGL",
+    "name": "Alphabet Inc.",
+    "sector": "Communication Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "META",
+    "name": "Meta Platforms Inc.",
+    "sector": "Communication Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "NFLX",
+    "name": "Netflix Inc.",
+    "sector": "Communication Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "DIS",
+    "name": "The Walt Disney Company",
+    "sector": "Communication Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "TMUS",
+    "name": "T-Mobile US Inc.",
+    "sector": "Communication Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "VZ",
+    "name": "Verizon Communications Inc.",
+    "sector": "Communication Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "T",
+    "name": "AT&T Inc.",
+    "sector": "Communication Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "CMCSA",
+    "name": "Comcast Corporation",
+    "sector": "Communication Services",
+    "currency": "USD",
+    "isIndex": false
+  },
 
   {
     "ticker": "AMZN",
-    "name": "Amazon.com, Inc.",
-    "sector": "Consumer Discretionary",
+    "name": "Amazon.com Inc.",
+    "sector": "Consumer Cyclical",
     "currency": "USD",
     "isIndex": false
   },
   {
     "ticker": "TSLA",
-    "name": "Tesla, Inc.",
-    "sector": "Consumer Discretionary",
+    "name": "Tesla Inc.",
+    "sector": "Consumer Cyclical",
     "currency": "USD",
     "isIndex": false
   },
   {
+    "ticker": "HD",
+    "name": "The Home Depot Inc.",
+    "sector": "Consumer Cyclical",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "MCD",
+    "name": "McDonald's Corporation",
+    "sector": "Consumer Cyclical",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "NKE",
+    "name": "NIKE Inc.",
+    "sector": "Consumer Cyclical",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "SBUX",
+    "name": "Starbucks Corporation",
+    "sector": "Consumer Cyclical",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "LOW",
+    "name": "Lowe's Companies Inc.",
+    "sector": "Consumer Cyclical",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "BKNG",
+    "name": "Booking Holdings Inc.",
+    "sector": "Consumer Cyclical",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "TJX",
+    "name": "The TJX Companies Inc.",
+    "sector": "Consumer Cyclical",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "F",
+    "name": "Ford Motor Company",
+    "sector": "Consumer Cyclical",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "GM",
+    "name": "General Motors Company",
+    "sector": "Consumer Cyclical",
+    "currency": "USD",
+    "isIndex": false
+  },
+
+  {
     "ticker": "WMT",
     "name": "Walmart Inc.",
-    "sector": "Consumer Staples",
+    "sector": "Consumer Defensive",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "COST",
+    "name": "Costco Wholesale Corporation",
+    "sector": "Consumer Defensive",
     "currency": "USD",
     "isIndex": false
   },
   {
     "ticker": "KO",
     "name": "The Coca-Cola Company",
-    "sector": "Consumer Staples",
+    "sector": "Consumer Defensive",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "PEP",
+    "name": "PepsiCo Inc.",
+    "sector": "Consumer Defensive",
     "currency": "USD",
     "isIndex": false
   },
   {
     "ticker": "PG",
-    "name": "The Procter & Gamble Company",
-    "sector": "Consumer Staples",
+    "name": "Procter & Gamble Co.",
+    "sector": "Consumer Defensive",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "PM",
+    "name": "Philip Morris International",
+    "sector": "Consumer Defensive",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "MO",
+    "name": "Altria Group Inc.",
+    "sector": "Consumer Defensive",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "CL",
+    "name": "Colgate-Palmolive Company",
+    "sector": "Consumer Defensive",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "MDLZ",
+    "name": "Mondelez International Inc.",
+    "sector": "Consumer Defensive",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "TGT",
+    "name": "Target Corporation",
+    "sector": "Consumer Defensive",
     "currency": "USD",
     "isIndex": false
   },
@@ -137,7 +398,77 @@
   },
   {
     "ticker": "BAC",
-    "name": "Bank of America Corporation",
+    "name": "Bank of America Corp.",
+    "sector": "Financial Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "WFC",
+    "name": "Wells Fargo & Company",
+    "sector": "Financial Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "GS",
+    "name": "The Goldman Sachs Group",
+    "sector": "Financial Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "MS",
+    "name": "Morgan Stanley",
+    "sector": "Financial Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "BLK",
+    "name": "BlackRock Inc.",
+    "sector": "Financial Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "AXP",
+    "name": "American Express Company",
+    "sector": "Financial Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "C",
+    "name": "Citigroup Inc.",
+    "sector": "Financial Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "SCHW",
+    "name": "The Charles Schwab Corp.",
+    "sector": "Financial Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "SPGI",
+    "name": "S&P Global Inc.",
+    "sector": "Financial Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "PYPL",
+    "name": "PayPal Holdings Inc.",
+    "sector": "Financial Services",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "CB",
+    "name": "Chubb Limited",
     "sector": "Financial Services",
     "currency": "USD",
     "isIndex": false
@@ -157,18 +488,253 @@
     "currency": "USD",
     "isIndex": false
   },
-
   {
-    "ticker": "XOM",
-    "name": "Exxon Mobil Corporation",
-    "sector": "Energy & Materials",
+    "ticker": "UNH",
+    "name": "UnitedHealth Group Inc.",
+    "sector": "Healthcare",
     "currency": "USD",
     "isIndex": false
   },
   {
+    "ticker": "ABBV",
+    "name": "AbbVie Inc.",
+    "sector": "Healthcare",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "MRK",
+    "name": "Merck & Co. Inc.",
+    "sector": "Healthcare",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "PFE",
+    "name": "Pfizer Inc.",
+    "sector": "Healthcare",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "TMO",
+    "name": "Thermo Fisher Scientific",
+    "sector": "Healthcare",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "ABT",
+    "name": "Abbott Laboratories",
+    "sector": "Healthcare",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "DHR",
+    "name": "Danaher Corporation",
+    "sector": "Healthcare",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "AMGN",
+    "name": "Amgen Inc.",
+    "sector": "Healthcare",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "BMY",
+    "name": "Bristol-Myers Squibb Co.",
+    "sector": "Healthcare",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "GILD",
+    "name": "Gilead Sciences Inc.",
+    "sector": "Healthcare",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "ISRG",
+    "name": "Intuitive Surgical Inc.",
+    "sector": "Healthcare",
+    "currency": "USD",
+    "isIndex": false
+  },
+
+  {
+    "ticker": "XOM",
+    "name": "Exxon Mobil Corporation",
+    "sector": "Energy",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "CVX",
+    "name": "Chevron Corporation",
+    "sector": "Energy",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "COP",
+    "name": "ConocoPhillips",
+    "sector": "Energy",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "SLB",
+    "name": "SLB (Schlumberger)",
+    "sector": "Energy",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "EOG",
+    "name": "EOG Resources Inc.",
+    "sector": "Energy",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "MPC",
+    "name": "Marathon Petroleum Corp.",
+    "sector": "Energy",
+    "currency": "USD",
+    "isIndex": false
+  },
+
+  {
     "ticker": "CAT",
     "name": "Caterpillar Inc.",
     "sector": "Industrials",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "GE",
+    "name": "GE Aerospace",
+    "sector": "Industrials",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "UNP",
+    "name": "Union Pacific Corporation",
+    "sector": "Industrials",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "HON",
+    "name": "Honeywell International",
+    "sector": "Industrials",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "BA",
+    "name": "The Boeing Company",
+    "sector": "Industrials",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "RTX",
+    "name": "RTX Corporation",
+    "sector": "Industrials",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "LMT",
+    "name": "Lockheed Martin Corporation",
+    "sector": "Industrials",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "UPS",
+    "name": "United Parcel Service Inc.",
+    "sector": "Industrials",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "DE",
+    "name": "Deere & Company",
+    "sector": "Industrials",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "MMM",
+    "name": "3M Company",
+    "sector": "Industrials",
+    "currency": "USD",
+    "isIndex": false
+  },
+
+  {
+    "ticker": "NEE",
+    "name": "NextEra Energy Inc.",
+    "sector": "Utilities",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "DUK",
+    "name": "Duke Energy Corporation",
+    "sector": "Utilities",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "SO",
+    "name": "The Southern Company",
+    "sector": "Utilities",
+    "currency": "USD",
+    "isIndex": false
+  },
+
+  {
+    "ticker": "LIN",
+    "name": "Linde plc",
+    "sector": "Basic Materials",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "SHW",
+    "name": "The Sherwin-Williams Co.",
+    "sector": "Basic Materials",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "FCX",
+    "name": "Freeport-McMoRan Inc.",
+    "sector": "Basic Materials",
+    "currency": "USD",
+    "isIndex": false
+  },
+
+  {
+    "ticker": "AMT",
+    "name": "American Tower Corporation",
+    "sector": "Real Estate",
+    "currency": "USD",
+    "isIndex": false
+  },
+  {
+    "ticker": "PLD",
+    "name": "Prologis Inc.",
+    "sector": "Real Estate",
     "currency": "USD",
     "isIndex": false
   },
@@ -182,64 +748,175 @@
   },
   {
     "ticker": "PEO.WA",
-    "name": "Bank Polska Kasa Opieki S.A.",
+    "name": "Bank Pekao S.A.",
     "sector": "Financial Services",
     "currency": "PLN",
     "isIndex": false
   },
   {
     "ticker": "PZU.WA",
-    "name": "Powszechny Zakład Ubezpieczeń S.A.",
+    "name": "PZU S.A.",
     "sector": "Financial Services",
     "currency": "PLN",
     "isIndex": false
   },
   {
-    "ticker": "SPL.WA",
-    "name": "Santander Bank Polska S.A.",
+    "ticker": "MBK.WA",
+    "name": "mBank S.A.",
     "sector": "Financial Services",
     "currency": "PLN",
     "isIndex": false
   },
+  {
+    "ticker": "ALR.WA",
+    "name": "Alior Bank S.A.",
+    "sector": "Financial Services",
+    "currency": "PLN",
+    "isIndex": false
+  },
+  {
+    "ticker": "ING.WA",
+    "name": "ING Bank Śląski S.A.",
+    "sector": "Financial Services",
+    "currency": "PLN",
+    "isIndex": false
+  },
+  {
+    "ticker": "MIL.WA",
+    "name": "Bank Millennium S.A.",
+    "sector": "Financial Services",
+    "currency": "PLN",
+    "isIndex": false
+  },
+  {
+    "ticker": "KRU.WA",
+    "name": "Kruk S.A.",
+    "sector": "Financial Services",
+    "currency": "PLN",
+    "isIndex": false
+  },
+  {
+    "ticker": "XTB.WA",
+    "name": "XTB S.A.",
+    "sector": "Financial Services",
+    "currency": "PLN",
+    "isIndex": false
+  },
+
   {
     "ticker": "PKN.WA",
     "name": "ORLEN S.A.",
-    "sector": "Energy & Materials",
+    "sector": "Energy",
     "currency": "PLN",
     "isIndex": false
   },
   {
     "ticker": "KGH.WA",
     "name": "KGHM Polska Miedź S.A.",
-    "sector": "Energy & Materials",
+    "sector": "Basic Materials",
     "currency": "PLN",
     "isIndex": false
   },
   {
+    "ticker": "JSW.WA",
+    "name": "Jastrzębska Spółka Węglowa",
+    "sector": "Basic Materials",
+    "currency": "PLN",
+    "isIndex": false
+  },
+
+  {
+    "ticker": "PGE.WA",
+    "name": "PGE Polska Grupa Energetyczna",
+    "sector": "Utilities",
+    "currency": "PLN",
+    "isIndex": false
+  },
+  {
+    "ticker": "TPE.WA",
+    "name": "Tauron Polska Energia S.A.",
+    "sector": "Utilities",
+    "currency": "PLN",
+    "isIndex": false
+  },
+  {
+    "ticker": "ENA.WA",
+    "name": "Enea S.A.",
+    "sector": "Utilities",
+    "currency": "PLN",
+    "isIndex": false
+  },
+
+  {
     "ticker": "CDR.WA",
-    "name": "CD PROJEKT S.A.",
+    "name": "CD Projekt S.A.",
+    "sector": "Communication Services",
+    "currency": "PLN",
+    "isIndex": false
+  },
+  {
+    "ticker": "OPL.WA",
+    "name": "Orange Polska S.A.",
+    "sector": "Communication Services",
+    "currency": "PLN",
+    "isIndex": false
+  },
+  {
+    "ticker": "CPS.WA",
+    "name": "Cyfrowy Polsat S.A.",
+    "sector": "Communication Services",
+    "currency": "PLN",
+    "isIndex": false
+  },
+
+  {
+    "ticker": "ACP.WA",
+    "name": "Asseco Poland S.A.",
     "sector": "Technology",
     "currency": "PLN",
     "isIndex": false
   },
+
   {
     "ticker": "DNP.WA",
     "name": "Dino Polska S.A.",
-    "sector": "Consumer Staples",
+    "sector": "Consumer Defensive",
     "currency": "PLN",
     "isIndex": false
   },
   {
     "ticker": "LPP.WA",
     "name": "LPP S.A.",
-    "sector": "Consumer Discretionary",
+    "sector": "Consumer Cyclical",
     "currency": "PLN",
     "isIndex": false
   },
   {
     "ticker": "ALE.WA",
     "name": "Allegro.eu S.A.",
-    "sector": "Consumer Discretionary",
+    "sector": "Consumer Cyclical",
+    "currency": "PLN",
+    "isIndex": false
+  },
+  {
+    "ticker": "CCC.WA",
+    "name": "CCC S.A.",
+    "sector": "Consumer Cyclical",
+    "currency": "PLN",
+    "isIndex": false
+  },
+
+  {
+    "ticker": "BDX.WA",
+    "name": "Budimex S.A.",
+    "sector": "Industrials",
+    "currency": "PLN",
+    "isIndex": false
+  },
+  {
+    "ticker": "KTY.WA",
+    "name": "Grupa Kęty S.A.",
+    "sector": "Industrials",
     "currency": "PLN",
     "isIndex": false
   }

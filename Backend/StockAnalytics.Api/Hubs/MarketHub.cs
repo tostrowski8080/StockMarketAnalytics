@@ -8,7 +8,7 @@ public class MarketHub : Hub
     {
         await Clients.Caller.SendAsync("Connected", new
         {
-            Message = "Połączono ze strumieniem danych rynkowych (.NET 10 SignalR).",
+            Message = "Połączono ze strumieniem danych rynkowych.",
             Timestamp = DateTime.UtcNow
         });
         await base.OnConnectedAsync();

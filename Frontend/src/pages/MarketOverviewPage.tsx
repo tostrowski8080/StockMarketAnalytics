@@ -1,48 +1,44 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 import { Link } from 'react-router-dom';
 import {
-  ResponsiveContainer,
-  AreaChart,
   Area,
-  PieChart,
-  Pie,
-  Cell,
-  Tooltip,
-  Legend,
-  BarChart,
+  AreaChart,
   Bar,
+  BarChart,
+  CartesianGrid,
+  Cell,
+  Legend,
+  Pie,
+  PieChart,
+  ReferenceLine,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  CartesianGrid,
-  ReferenceLine,
 } from 'recharts';
-import { api, type MarketOverviewResponse } from '../api';
-import { useMarket } from '../context/MarketContext';
-
-const SECTOR_COLORS = ['#0d6efd', '#20c997', '#ffc107', '#fd7e14', '#6f42c1', '#0dcaf0', '#d63384'];
+import { marketApi } from '../api/marketApi';
+import { PercentChange } from '../components/common/PercentChange';
+import { PriceCell } from '../components/common/PriceCell';
+import { StatusView } from '../components/common/StatusView';
+import { TickerBadge } from '../components/common/TickerBadge';
+import { DARK_TOOLTIP_STYLE, SECTOR_COLORS } from '../constants/charts';
+import { useMarketStream } from '../context/MarketStreamContext';
+import { useApiData } from '../hooks/useApiData';
+import type { MarketOverviewResponse } from '../types';
+import { formatCompactMoney, formatPrice, formatRatio } from '../utils/formatters';
 
 export default function MarketOverviewPage() {
-  const [data, setData] = useState<MarketOverviewResponse | null>(null);
-  const [loading, setLoading] = useState(true);
-  const { liveQuotes } = useMarket();
+  const { data, loading, error, refetch } = useApiData<MarketOverviewResponse>(
+    (signal) => marketApi.getOverview(signal),
+    [],
+    20000
+  );
+  const { liveQuotes } = useMarketStream();
+  const [sectorChartMarket, setSectorChartMarket] = useState<'USD' | 'PLN'>('USD');
 
-  useEffect(() => {
-    const load = () => {
-      api
-        .get<MarketOverviewResponse>('/market/overview')
-        .then((res) => setData(res.data))
-        .catch((err) => console.error('Błąd ładowania Market Overview:', err))
-        .finally(() => setLoading(false));
-    };
-    load();
-    const interval = setInterval(load, 20000);
-    return () => clearInterval(interval);
-  }, []);
-
-  if (loading || !data) {
-    return <div className="text-center py-5 text-secondary">Ładowanie przeglądu rynku...</div>;
-  }
+  if (loading && !data) return <StatusView loading />;
+  if (error && !data) return <StatusView error={error} onRetry={refetch} />;
+  if (!data) return null;
 
   const { breadth } = data;
   const total = Math.max(1, breadth.totalCompanies);
@@ -50,23 +46,24 @@ export default function MarketOverviewPage() {
   const uncPct = (breadth.unchanged / total) * 100;
   const decPct = (breadth.declining / total) * 100;
 
+  const activeSectorBarData =
+    sectorChartMarket === 'USD' ? data.sectorTurnoverUsd : data.sectorTurnoverPln;
+
   return (
     <div>
       <div className="d-flex justify-content-between align-items-center mb-3">
-        <h4 className="mb-0 fw-bold">Główny Pulpit Rynkowy (Market Dashboard)</h4>
+        <h4 className="mb-0 fw-bold">Market Dashboard</h4>
         <span className="text-secondary small">
           Kliknij dowolny indeks lub spółkę, aby otworzyć pełną kartę analityczną
         </span>
       </div>
 
-      {/* 1. Kafelki głównych indeksów giełdowych ze Sparkline */}
       <div className="row g-3 mb-4">
         {data.indices.map((idx) => {
           const live = liveQuotes[idx.ticker];
           const price = live ? live.currentPrice : idx.currentPrice;
           const change = live ? live.dailyChangePct : idx.dailyChangePct;
-          const isUp = change >= 0;
-          const strokeColor = isUp ? '#198754' : '#dc3545';
+          const strokeColor = change >= 0 ? '#198754' : '#dc3545';
 
           return (
             <div className="col-md-6 col-xl-3" key={idx.ticker}>
@@ -81,19 +78,11 @@ export default function MarketOverviewPage() {
                         <span className="badge bg-warning text-dark me-2">{idx.ticker}</span>
                         <div className="fw-semibold mt-1">{idx.name}</div>
                       </div>
-                      <span className={`badge ${isUp ? 'bg-success' : 'bg-danger'} fs-6`}>
-                        {isUp ? '+' : ''}
-                        {change.toFixed(2)}%
-                      </span>
+                      <PercentChange value={change} badge className="fs-6" />
                     </div>
 
                     <div className="fs-4 fw-bold my-2">
-                      {price > 0
-                        ? price.toLocaleString(undefined, {
-                            minimumFractionDigits: 2,
-                            maximumFractionDigits: 2,
-                          })
-                        : '—'}{' '}
+                      <PriceCell price={price} />{' '}
                       <small className="fs-6 text-secondary">{idx.currency}</small>
                     </div>
 
@@ -114,8 +103,8 @@ export default function MarketOverviewPage() {
                     </div>
 
                     <div className="d-flex justify-content-between text-secondary small mt-2">
-                      <span>Min: {idx.dailyLow > 0 ? idx.dailyLow.toFixed(2) : '—'}</span>
-                      <span>Max: {idx.dailyHigh > 0 ? idx.dailyHigh.toFixed(2) : '—'}</span>
+                      <span>Min: {formatPrice(idx.dailyLow)}</span>
+                      <span>Max: {formatPrice(idx.dailyHigh)}</span>
                     </div>
                   </div>
                 </div>
@@ -125,12 +114,11 @@ export default function MarketOverviewPage() {
         })}
       </div>
 
-      {/* 2. Pasek Szerokości Rynku (Market Breadth) */}
       <div className="card bg-dark border-secondary text-light mb-4">
         <div className="card-body">
           <div className="d-flex justify-content-between align-items-center mb-2">
             <h6 className="mb-0 fw-semibold">
-              Szerokość Rynku (Rozkład zmian wszystkich monitorowanych spółek)
+              Rozkład zmian wszystkich monitorowanych spółek
             </h6>
             <div className="small">
               <span className="text-success fw-bold me-3">Wzrosty: {breadth.advancing}</span>
@@ -138,7 +126,7 @@ export default function MarketOverviewPage() {
               <span className="text-danger fw-bold">Spadki: {breadth.declining}</span>
             </div>
           </div>
-          <div className="progress bg-secondary" style={{ height: '14px' }}>
+          <div className="progress bg-secondary" style={{ height: 14 }}>
             <div className="progress-bar bg-success" style={{ width: `${advPct}%` }} />
             <div className="progress-bar bg-secondary" style={{ width: `${uncPct}%` }} />
             <div className="progress-bar bg-danger" style={{ width: `${decPct}%` }} />
@@ -146,30 +134,57 @@ export default function MarketOverviewPage() {
         </div>
       </div>
 
-      {/* 3. Zagregowane Widoki Sektorowe (Średnia stopa zwrotu i kondycja sektorów) */}
       <div className="card bg-dark border-secondary text-light mb-4">
-        <div className="card-header border-secondary fw-bold">
-          Zagregowana Kondycja Sektorów Gospodarki (Średnia Stopa Zwrotu 1D oraz Udział w Obrotach)
+        <div className="card-header border-secondary d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <span className="fw-bold">
+            Kondycja Sektorów Gospodarki
+          </span>
+          <div className="btn-group btn-group-sm">
+            <button
+              className={`btn ${
+                sectorChartMarket === 'USD'
+                  ? 'btn-info text-dark fw-bold'
+                  : 'btn-outline-secondary text-light'
+              }`}
+              onClick={() => setSectorChartMarket('USD')}
+            >
+              Wykres: USA (USD)
+            </button>
+            <button
+              className={`btn ${
+                sectorChartMarket === 'PLN'
+                  ? 'btn-info text-dark fw-bold'
+                  : 'btn-outline-secondary text-light'
+              }`}
+              onClick={() => setSectorChartMarket('PLN')}
+            >
+              Wykres: Polska GPW (PLN)
+            </button>
+          </div>
         </div>
         <div className="card-body">
           <div className="row g-4 align-items-center">
             <div className="col-lg-6">
               <h6 className="text-secondary small mb-2">
-                Średnia dzienna zmiana procentowa wg sektora (Rynek USA)
+                Średnia dzienna zmiana procentowa wg sektora (
+                {sectorChartMarket === 'USD' ? 'Rynek USA' : 'Polska GPW'})
               </h6>
               <div style={{ height: 230 }}>
                 <ResponsiveContainer width="100%" height="100%">
-                  <BarChart data={data.sectorTurnoverUsd} layout="vertical">
+                  <BarChart data={activeSectorBarData} layout="vertical">
                     <CartesianGrid strokeDasharray="3 3" stroke="#343a40" />
                     <XAxis type="number" stroke="#adb5bd" unit="%" />
                     <YAxis type="category" dataKey="sector" stroke="#adb5bd" width={150} />
                     <ReferenceLine x={0} stroke="#6c757d" />
                     <Tooltip
-                      formatter={(val: any) => [`${Number(val) > 0 ? '+' : ''}${val}%`, 'Średnia zmiana 1D']}
-                      contentStyle={{ backgroundColor: '#212529', borderColor: '#495057', color: '#fff' }}
+                      formatter={(val) => {
+                        const num = Number(val ?? 0);
+                        return [`${num > 0 ? '+' : ''}${num.toFixed(2)}%`, 'Średnia zmiana 1D'];
+                      }}
+                      contentStyle={DARK_TOOLTIP_STYLE}
                     />
                     <Bar dataKey="avgChangePct" name="Średnia zmiana 1D (%)">
-                      {data.sectorTurnoverUsd.map((entry, idx) => (
+                      {activeSectorBarData.map((entry, idx) => (
                         <Cell
                           key={idx}
                           fill={entry.avgChangePct >= 0 ? '#198754' : '#dc3545'}
@@ -183,13 +198,13 @@ export default function MarketOverviewPage() {
 
             <div className="col-lg-6">
               <div className="table-responsive">
-                <table className="table table-dark table-sm align-middle mb-0">
+                <table className="table table-dark table-sm table-compact align-middle mb-0 w-100">
                   <thead>
                     <tr className="text-secondary small">
                       <th>Sektor (USA & GPW)</th>
                       <th>Rynek</th>
-                      <th className="text-center">Liczba Spółek</th>
-                      <th className="text-end">Średnia Zmiana 1D</th>
+                      <th className="text-center">Spółki</th>
+                      <th className="text-end">Średnia 1D</th>
                       <th className="text-end">Udział w Obrocie</th>
                     </tr>
                   </thead>
@@ -201,17 +216,8 @@ export default function MarketOverviewPage() {
                           <span className="badge bg-secondary">{sec.currency}</span>
                         </td>
                         <td className="text-center">{sec.companiesCount}</td>
-                        <td
-                          className={`text-end fw-bold ${
-                            sec.avgChangePct > 0
-                              ? 'text-success'
-                              : sec.avgChangePct < 0
-                              ? 'text-danger'
-                              : ''
-                          }`}
-                        >
-                          {sec.avgChangePct > 0 ? '+' : ''}
-                          {sec.avgChangePct.toFixed(2)}%
+                        <td className="text-end fw-bold">
+                          <PercentChange value={sec.avgChangePct} />
                         </td>
                         <td className="text-end text-info">{sec.sharePct.toFixed(1)}%</td>
                       </tr>
@@ -224,7 +230,6 @@ export default function MarketOverviewPage() {
         </div>
       </div>
 
-      {/* 4. Rozkład obrotów sesyjnych wg sektorów (USD oraz PLN) */}
       <div className="row g-4 mb-4">
         <div className="col-lg-6">
           <div className="card bg-dark border-secondary text-light h-100">
@@ -250,8 +255,8 @@ export default function MarketOverviewPage() {
                       ))}
                     </Pie>
                     <Tooltip
-                      formatter={(val: any) => [`$${(Number(val) / 1_000_000).toFixed(1)}M`, 'Obrót']}
-                      contentStyle={{ backgroundColor: '#212529', borderColor: '#495057', color: '#fff' }}
+                      formatter={(val) => [formatCompactMoney(Number(val ?? 0), 'USD'), 'Obrót']}
+                      contentStyle={DARK_TOOLTIP_STYLE}
                     />
                     <Legend />
                   </PieChart>
@@ -285,8 +290,8 @@ export default function MarketOverviewPage() {
                       ))}
                     </Pie>
                     <Tooltip
-                      formatter={(val: any) => [`${(Number(val) / 1_000_000).toFixed(2)}M PLN`, 'Obrót']}
-                      contentStyle={{ backgroundColor: '#212529', borderColor: '#495057', color: '#fff' }}
+                      formatter={(val) => [formatCompactMoney(Number(val ?? 0), 'PLN'), 'Obrót']}
+                      contentStyle={DARK_TOOLTIP_STYLE}
                     />
                     <Legend />
                   </PieChart>
@@ -297,17 +302,16 @@ export default function MarketOverviewPage() {
         </div>
       </div>
 
-      {/* 5. Liderzy obrotu sesyjnego */}
       <div className="card bg-dark border-secondary text-light">
         <div className="card-body">
           <div className="d-flex justify-content-between align-items-center mb-3">
-            <h6 className="mb-0 fw-bold">Najbardziej aktywne spółki sesji (Liderzy obrotu)</h6>
+            <h6 className="mb-0 fw-bold">Najbardziej aktywne spółki sesji</h6>
             <Link to="/rankings" className="btn btn-outline-info btn-sm">
               Pełne rankingi rynkowe (1D / 1W) &rarr;
             </Link>
           </div>
           <div className="table-responsive">
-            <table className="table table-dark table-hover table-sm align-middle mb-0">
+            <table className="table table-dark table-hover table-sm table-compact align-middle mb-0 w-100">
               <thead>
                 <tr className="text-secondary">
                   <th>Ticker</th>
@@ -330,12 +334,7 @@ export default function MarketOverviewPage() {
                   return (
                     <tr key={item.ticker}>
                       <td>
-                        <Link
-                          to={`/company/${encodeURIComponent(item.ticker)}`}
-                          className="badge bg-primary text-decoration-none"
-                        >
-                          {item.ticker}
-                        </Link>
+                        <TickerBadge ticker={item.ticker} />
                       </td>
                       <td className="fw-semibold">
                         <Link
@@ -347,21 +346,16 @@ export default function MarketOverviewPage() {
                       </td>
                       <td className="text-secondary small">{item.sector}</td>
                       <td className="text-end fw-bold">
-                        {price.toFixed(2)} {item.currency}
+                        <PriceCell price={price} currency={item.currency} />
                       </td>
-                      <td
-                        className={`text-end fw-semibold ${
-                          change > 0 ? 'text-success' : change < 0 ? 'text-danger' : ''
-                        }`}
-                      >
-                        {change > 0 ? '+' : ''}
-                        {change.toFixed(2)}%
+                      <td className="text-end fw-semibold">
+                        <PercentChange value={change} />
                       </td>
                       <td className="text-end">{item.volume.toLocaleString()}</td>
                       <td className="text-end fw-semibold text-info">
-                        {(turnover / 1_000_000).toFixed(2)}M {item.currency}
+                        {formatCompactMoney(turnover, item.currency)}
                       </td>
-                      <td className="text-end">{item.peRatio ? item.peRatio.toFixed(2) : '—'}</td>
+                      <td className="text-end">{formatRatio(item.peRatio)}</td>
                     </tr>
                   );
                 })}

@@ -16,7 +16,7 @@ public class AppUser
 
     [Required]
     [MaxLength(20)]
-    public string Role { get; set; } = "User"; // "User" lub "Admin"
+    public string Role { get; set; } = "User"; // "User", "Admin"
 
     public DateTime CreatedAt { get; set; } = DateTime.UtcNow;
 

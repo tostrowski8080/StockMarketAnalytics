@@ -1,35 +1,35 @@
 ﻿using System.Text.Json;
+using Microsoft.Extensions.Options;
+using StockAnalytics.Api.Configuration;
+using StockAnalytics.Api.Dtos;
+using StockAnalytics.Api.Entities;
 
-namespace StockAnalytics.Api.Services;
+namespace StockAnalytics.Api.Services.Providers;
 
 public class AlpacaMarketService(
     IHttpClientFactory httpClientFactory,
-    IConfiguration configuration,
+    IOptions<MarketDataOptions> options,
     ILogger<AlpacaMarketService> logger)
+    : IHistoricalCandleProvider, ILiveQuoteProvider
 {
-    public bool IsConfigured =>
-        !string.IsNullOrWhiteSpace(configuration["MarketData:AlpacaApiKeyId"]) &&
-        !string.IsNullOrWhiteSpace(configuration["MarketData:AlpacaApiSecretKey"]);
+    public string ProviderName => "alpaca";
+    public bool IsAvailable => options.Value.IsAlpacaConfigured;
+    public bool SupportsBatch => true;
+    public bool CanHandle(Company company) => !company.IsIndex && company.Currency == "USD";
 
-    /// <summary>
-    /// Pobiera bieżące notowania (Snapshots) dla wszystkich amerykańskich spółek w jednym zapytaniu HTTP.
-    /// </summary>
-    public async Task<Dictionary<string, LiveQuoteData>> GetBatchSnapshotsAsync(
-        IEnumerable<string> usTickers, CancellationToken ct = default)
+    public async Task<Dictionary<string, LiveQuoteFetchResult>> GetLiveQuotesAsync(
+        IEnumerable<string> tickers, CancellationToken ct = default)
     {
-        var results = new Dictionary<string, LiveQuoteData>(StringComparer.OrdinalIgnoreCase);
-        if (!IsConfigured)
-            return results;
+        var results = new Dictionary<string, LiveQuoteFetchResult>(StringComparer.OrdinalIgnoreCase);
+        if (!IsAvailable) return results;
 
-        var tickerList = usTickers.Where(t => !t.EndsWith(".WA") && !t.StartsWith('^')).ToList();
-        if (tickerList.Count == 0)
-            return results;
+        var tickerList = tickers.Where(t => !t.EndsWith(".WA") && !t.StartsWith('^')).ToList();
+        if (tickerList.Count == 0) return results;
 
         try
         {
-            var client = CreateAuthenticatedClient();
-            var symbolsParam = Uri.EscapeDataString(string.Join(",", tickerList));
-            var url = $"https://data.alpaca.markets/v2/stocks/snapshots?symbols={symbolsParam}&feed=iex";
+            var client = httpClientFactory.CreateClient(AppConstants.HttpClients.Alpaca);
+            var url = $"https://data.alpaca.markets/v2/stocks/snapshots?symbols={Uri.EscapeDataString(string.Join(",", tickerList))}&feed=iex";
 
             using var response = await client.GetAsync(url, ct);
             if (!response.IsSuccessStatusCode)
@@ -41,9 +41,7 @@ public class AlpacaMarketService(
             using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
             foreach (var prop in doc.RootElement.EnumerateObject())
             {
-                var ticker = prop.Name;
                 var snap = prop.Value;
-
                 decimal price = 0m;
                 DateTime timestamp = DateTime.UtcNow;
 
@@ -67,24 +65,18 @@ public class AlpacaMarketService(
                         price = c.GetDecimal();
                 }
 
-                decimal prevClose = price;
-                if (snap.TryGetProperty("prevDailyBar", out var prev) && prev.ValueKind == JsonValueKind.Object)
-                {
-                    prevClose = prev.TryGetProperty("c", out var pc) ? pc.GetDecimal() : price;
-                }
+                decimal prevClose = snap.TryGetProperty("prevDailyBar", out var prev) &&
+                                    prev.ValueKind == JsonValueKind.Object &&
+                                    prev.TryGetProperty("c", out var pc)
+                    ? pc.GetDecimal()
+                    : price;
 
                 if (price > 0)
                 {
-                    results[ticker] = new LiveQuoteData(
-                        Ticker: ticker,
-                        CurrentPrice: Math.Round(price, 4),
-                        PreviousClose: Math.Round(prevClose, 4),
-                        DailyOpen: Math.Round(open, 4),
-                        DailyHigh: Math.Round(high, 4),
-                        DailyLow: Math.Round(low, 4),
-                        DailyVolume: volume,
-                        TimestampUtc: timestamp
-                    );
+                    var quote = new LiveQuoteData(
+                        prop.Name, Math.Round(price, 4), Math.Round(prevClose, 4),
+                        Math.Round(open, 4), Math.Round(high, 4), Math.Round(low, 4), volume, timestamp);
+                    results[prop.Name] = new LiveQuoteFetchResult(quote, []);
                 }
             }
         }
@@ -96,25 +88,21 @@ public class AlpacaMarketService(
         return results;
     }
 
-    /// <summary>
-    /// Alternatywne pobieranie świec historycznych dla spółki amerykańskiej z Alpaca Markets API v2.
-    /// </summary>
     public async Task<List<CandleData>> GetHistoricalCandlesAsync(
         string ticker, int years = 5, CancellationToken ct = default)
     {
         var candles = new List<CandleData>();
-        if (!IsConfigured || ticker.EndsWith(".WA") || ticker.StartsWith('^'))
+        if (!IsAvailable || ticker.EndsWith(".WA") || ticker.StartsWith('^'))
             return candles;
 
         try
         {
-            var client = CreateAuthenticatedClient();
+            var client = httpClientFactory.CreateClient(AppConstants.HttpClients.Alpaca);
             var start = DateTime.UtcNow.AddYears(-years).ToString("yyyy-MM-dd");
             var url = $"https://data.alpaca.markets/v2/stocks/{Uri.EscapeDataString(ticker)}/bars?timeframe=1Day&start={start}&limit=5000&adjustment=all&feed=iex";
 
             using var response = await client.GetAsync(url, ct);
-            if (!response.IsSuccessStatusCode)
-                return candles;
+            if (!response.IsSuccessStatusCode) return candles;
 
             using var doc = await JsonDocument.ParseAsync(await response.Content.ReadAsStreamAsync(ct), cancellationToken: ct);
             if (!doc.RootElement.TryGetProperty("bars", out var barsArr) || barsArr.ValueKind != JsonValueKind.Array)
@@ -126,13 +114,12 @@ public class AlpacaMarketService(
                     continue;
 
                 candles.Add(new CandleData(
-                    Date: DateOnly.FromDateTime(dt.ToUniversalTime()),
-                    Open: Math.Round(bar.GetProperty("o").GetDecimal(), 4),
-                    High: Math.Round(bar.GetProperty("h").GetDecimal(), 4),
-                    Low: Math.Round(bar.GetProperty("l").GetDecimal(), 4),
-                    Close: Math.Round(bar.GetProperty("c").GetDecimal(), 4),
-                    Volume: bar.GetProperty("v").GetInt64()
-                ));
+                    DateOnly.FromDateTime(dt.ToUniversalTime()),
+                    Math.Round(bar.GetProperty("o").GetDecimal(), 4),
+                    Math.Round(bar.GetProperty("h").GetDecimal(), 4),
+                    Math.Round(bar.GetProperty("l").GetDecimal(), 4),
+                    Math.Round(bar.GetProperty("c").GetDecimal(), 4),
+                    bar.GetProperty("v").GetInt64()));
             }
         }
         catch (Exception ex)
@@ -141,14 +128,5 @@ public class AlpacaMarketService(
         }
 
         return candles;
-    }
-
-    private HttpClient CreateAuthenticatedClient()
-    {
-        var client = httpClientFactory.CreateClient();
-        client.DefaultRequestHeaders.Add("APCA-API-KEY-ID", configuration["MarketData:AlpacaApiKeyId"]);
-        client.DefaultRequestHeaders.Add("APCA-API-SECRET-KEY", configuration["MarketData:AlpacaApiSecretKey"]);
-        client.Timeout = TimeSpan.FromSeconds(15);
-        return client;
     }
 }

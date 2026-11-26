@@ -1,208 +1,114 @@
-import { useEffect, useRef, useState } from 'react';
-import { useParams, Link } from 'react-router-dom';
+/* eslint-disable react-hooks/set-state-in-effect */
+import { useEffect, useState } from 'react';
+import { Link, useParams } from 'react-router-dom';
 import {
-  createChart,
-  ColorType,
-  CandlestickSeries,
-  AreaSeries,
-  HistogramSeries,
-  type UTCTimestamp,
-} from 'lightweight-charts';
-import {
-  ResponsiveContainer,
-  BarChart,
   Bar,
+  BarChart,
+  CartesianGrid,
+  Legend,
+  ResponsiveContainer,
+  Tooltip,
   XAxis,
   YAxis,
-  CartesianGrid,
-  Tooltip,
-  Legend,
 } from 'recharts';
-import {
-  api,
-  type CompanyProfileResponse,
-  type ChartPoint,
-  type FinancialReportItem,
-  type Watchlist,
-} from '../api';
-import { useMarket } from '../context/MarketContext';
+import { companiesApi } from '../api/companiesApi';
+import { watchlistsApi } from '../api/watchlistsApi';
+import { StockPriceChart } from '../components/charts/StockPriceChart';
+import { PercentChange } from '../components/common/PercentChange';
+import { PriceCell } from '../components/common/PriceCell';
+import { StatusView } from '../components/common/StatusView';
+import { DARK_TOOLTIP_STYLE } from '../constants/charts';
+import { useAuth } from '../context/AuthContext';
+import { useMarketStream } from '../context/MarketStreamContext';
+import { useApiData } from '../hooks/useApiData';
+import type { ChartPoint, CompanyProfileResponse, FinancialReportItem, Watchlist } from '../types';
+import { formatCompactMoney, formatPrice, formatRatio, getApiErrorMessage } from '../utils/formatters';
+import { CompanyQuickSearch } from '../components/company/CompanyQuickSearch';
 
 export default function CompanyProfilePage() {
   const { ticker } = useParams<{ ticker: string }>();
   const decodedTicker = decodeURIComponent(ticker || 'AAPL');
 
-  const [profile, setProfile] = useState<CompanyProfileResponse | null>(null);
-  const [chartData, setChartData] = useState<ChartPoint[]>([]);
   const [chartRange, setChartRange] = useState<string>('1y');
   const [chartType, setChartType] = useState<'Area' | 'Candlestick'>('Candlestick');
-
   const [financialPeriod, setFinancialPeriod] = useState<'Q' | 'FY'>('Q');
-  const [financials, setFinancials] = useState<FinancialReportItem[]>([]);
 
   const [watchlists, setWatchlists] = useState<Watchlist[]>([]);
+  const [selectedWatchlistId, setSelectedWatchlistId] = useState<number>(0);
   const [watchMsg, setWatchMsg] = useState<string>('');
 
-  const chartContainerRef = useRef<HTMLDivElement>(null);
-  const { liveQuotes, token } = useMarket();
+  const { token } = useAuth();
+  const { liveQuotes } = useMarketStream();
+
+  const {
+    data: profile,
+    loading: profileLoading,
+    error: profileError,
+    refetch: refetchProfile,
+  } = useApiData<CompanyProfileResponse>(
+    (signal) => companiesApi.getProfile(decodedTicker, signal),
+    [decodedTicker]
+  );
+
+  const { data: chartData } = useApiData<ChartPoint[]>(
+    (signal) => companiesApi.getChart(decodedTicker, chartRange, signal),
+    [decodedTicker, chartRange]
+  );
+
+  const { data: financials } = useApiData<FinancialReportItem[]>(
+    (signal) => companiesApi.getFinancials(decodedTicker, financialPeriod, signal),
+    [decodedTicker, financialPeriod]
+  );
 
   useEffect(() => {
-    api
-      .get<CompanyProfileResponse>(`/companies/${encodeURIComponent(decodedTicker)}`)
-      .then((res) => setProfile(res.data))
-      .catch((err) => console.error('Błąd pobierania profilu spółki:', err));
-
-    if (token) {
-      api
-        .get<Watchlist[]>('/watchlists')
-        .then((res) => setWatchlists(res.data))
-        .catch(() => {});
+    if (!token) {
+      setWatchlists([]);
+      return;
     }
-  }, [decodedTicker, token]);
+    const controller = new AbortController();
+    watchlistsApi
+      .getAll(controller.signal)
+      .then((lists) => {
+        setWatchlists(lists);
+        if (lists.length > 0) {
+          setSelectedWatchlistId((prev) =>
+            lists.some((l) => l.id === prev) ? prev : lists[0].id
+          );
+        }
+      })
+      .catch(() => {});
+    return () => controller.abort();
+  }, [token, decodedTicker]);
 
-  useEffect(() => {
-    api
-      .get<ChartPoint[]>(`/companies/${encodeURIComponent(decodedTicker)}/chart?range=${chartRange}`)
-      .then((res) => setChartData(res.data))
-      .catch((err) => console.error('Błąd pobierania wykresu:', err));
-  }, [decodedTicker, chartRange]);
-
-  useEffect(() => {
-    api
-      .get<FinancialReportItem[]>(
-        `/companies/${encodeURIComponent(decodedTicker)}/financials?period=${financialPeriod}`
-      )
-      .then((res) => setFinancials(res.data))
-      .catch((err) => console.error('Błąd pobierania finansów:', err));
-  }, [decodedTicker, financialPeriod]);
-
-  // Renderowanie wykresu TradingView wraz z dolnym histogramem wolumenu
-  useEffect(() => {
-    if (!chartContainerRef.current || chartData.length === 0) return;
-
-    const container = chartContainerRef.current;
-    container.innerHTML = '';
-
-    const chart = createChart(container, {
-      width: container.clientWidth,
-      height: 410,
-      layout: {
-        background: { type: ColorType.Solid, color: '#181b20' },
-        textColor: '#adb5bd',
-      },
-      grid: {
-        vertLines: { color: '#2b3035' },
-        horzLines: { color: '#2b3035' },
-      },
-      timeScale: {
-        timeVisible: chartRange === '1d' || chartRange === '5d',
-        borderColor: '#495057',
-      },
-      rightPriceScale: {
-        borderColor: '#495057',
-        scaleMargins: {
-          top: 0.08,
-          bottom: 0.25, // miejsce na dole na histogram wolumenu
-        },
-      },
-    });
-
-    const isIntraday = chartRange === '1d' || chartRange === '5d';
-    const effectiveType = isIntraday ? 'Area' : chartType;
-
-    if (effectiveType === 'Candlestick') {
-      const candleSeries = chart.addSeries(CandlestickSeries, {
-        upColor: '#198754',
-        downColor: '#dc3545',
-        borderVisible: false,
-        wickUpColor: '#198754',
-        wickDownColor: '#dc3545',
-      });
-
-      candleSeries.setData(
-        chartData.map((pt) => ({
-          time: pt.unixTimestamp as UTCTimestamp,
-          open: pt.open,
-          high: pt.high,
-          low: pt.low,
-          close: pt.close,
-        }))
-      );
-    } else {
-      const areaSeries = chart.addSeries(AreaSeries, {
-        lineColor: '#0dcaf0',
-        topColor: 'rgba(13, 202, 240, 0.35)',
-        bottomColor: 'rgba(13, 202, 240, 0.02)',
-        lineWidth: 2,
-      });
-
-      areaSeries.setData(
-        chartData.map((pt) => ({
-          time: pt.unixTimestamp as UTCTimestamp,
-          value: pt.close,
-        }))
-      );
-    }
-
-    // Dodanie dolnej serii Histogramu Wolumenu
-    const volumeSeries = chart.addSeries(HistogramSeries, {
-      priceFormat: { type: 'volume' },
-      priceScaleId: '',
-    });
-
-    volumeSeries.priceScale().applyOptions({
-      scaleMargins: {
-        top: 0.78,
-        bottom: 0,
-      },
-    });
-
-    volumeSeries.setData(
-      chartData.map((pt) => ({
-        time: pt.unixTimestamp as UTCTimestamp,
-        value: pt.volume,
-        color: pt.close >= pt.open ? 'rgba(25, 135, 84, 0.45)' : 'rgba(220, 53, 69, 0.45)',
-      }))
-    );
-
-    chart.timeScale().fitContent();
-
-    const handleResize = () => {
-      if (chartContainerRef.current) {
-        chart.applyOptions({ width: chartContainerRef.current.clientWidth });
-      }
-    };
-
-    window.addEventListener('resize', handleResize);
-    return () => {
-      window.removeEventListener('resize', handleResize);
-      chart.remove();
-    };
-  }, [chartData, chartType, chartRange]);
-
-  const handleAddToWatchlist = async (watchlistId: number) => {
+  const handleAddToWatchlist = async () => {
+    if (!selectedWatchlistId) return;
     try {
-      const res = await api.post(
-        `/watchlists/${watchlistId}/items/${encodeURIComponent(decodedTicker)}`
-      );
-      setWatchMsg(res.data.message);
-      setTimeout(() => setWatchMsg(''), 4000);
-    } catch {
-      setWatchMsg('Błąd dodawania do listy obserwowanych');
+      const res = await watchlistsApi.addCompany(selectedWatchlistId, decodedTicker);
+      setWatchMsg(res.message);
+      const updated = await watchlistsApi.getAll();
+      setWatchlists(updated);
+      window.setTimeout(() => setWatchMsg(''), 3500);
+    } catch (err) {
+      setWatchMsg(getApiErrorMessage(err));
     }
   };
 
-  if (!profile) {
-    return <div className="text-center py-5 text-secondary">Ładowanie karty spółki {decodedTicker}...</div>;
-  }
+  if (profileLoading && !profile) return <StatusView loading />;
+  if (profileError && !profile) return <StatusView error={profileError} onRetry={refetchProfile} />;
+  if (!profile) return null;
 
   const live = liveQuotes[profile.ticker];
   const currentPrice = live ? live.currentPrice : profile.currentPrice;
   const dailyChange = live ? live.dailyChangePct : profile.dailyChangePct;
   const dailyTurnover = live ? live.dailyTurnover : profile.dailyTurnover;
   const peRatio = live && live.peRatio ? live.peRatio : profile.peRatio;
-  const isUp = dailyChange >= 0;
 
-  const financialChartData = financials.map((f) => ({
+  const selectedWatchlist = watchlists.find((w) => w.id === selectedWatchlistId);
+  const alreadyInSelectedList = selectedWatchlist?.items.some(
+    (i) => i.ticker.toLowerCase() === profile.ticker.toLowerCase()
+  );
+
+  const financialChartData = (financials ?? []).map((f) => ({
     period: f.periodLabel,
     Przychody: Number((f.revenue / 1_000_000).toFixed(2)),
     ZyskNetto: Number((f.netIncome / 1_000_000).toFixed(2)),
@@ -213,13 +119,22 @@ export default function CompanyProfilePage() {
 
   return (
     <div>
-      {/* 1. Nagłówek Karty Spółki */}
+      <div className="d-flex flex-wrap align-items-center justify-content-between gap-3 mb-3">
+        <Link to="/company" className="btn btn-outline-secondary btn-sm text-light text-nowrap">
+          &larr; Katalog spółek
+        </Link>
+        <div className="flex-grow-1" style={{ maxWidth: 520 }}>
+          <CompanyQuickSearch currentTicker={profile.ticker} />
+        </div>
+      </div>
       <div className="card bg-dark border-secondary text-light mb-4 shadow-sm">
         <div className="card-body">
           <div className="row align-items-center g-3">
             <div className="col-lg-6">
               <div className="d-flex align-items-center gap-2 mb-1">
-                <span className="badge bg-primary fs-6">{profile.ticker}</span>
+                <span className={`badge fs-6 ${profile.isIndex ? 'bg-warning text-dark' : 'bg-primary'}`}>
+                  {profile.ticker}
+                </span>
                 <span className="badge bg-secondary">{profile.sector}</span>
                 <span className="badge bg-dark border border-secondary">{profile.currency}</span>
               </div>
@@ -227,13 +142,11 @@ export default function CompanyProfilePage() {
               <small className="text-secondary">
                 Kapitalizacja:{' '}
                 <strong className="text-light">
-                  {profile.marketCap > 0
-                    ? `${(profile.marketCap / 1_000_000_000).toFixed(2)} mld ${profile.currency}`
-                    : '—'}
+                  {formatCompactMoney(profile.marketCap, profile.currency)}
                 </strong>{' '}
                 | Obrót dziś:{' '}
                 <strong className="text-info">
-                  {(dailyTurnover / 1_000_000).toFixed(2)}M {profile.currency}
+                  {formatCompactMoney(dailyTurnover, profile.currency)}
                 </strong>
               </small>
             </div>
@@ -241,42 +154,59 @@ export default function CompanyProfilePage() {
             <div className="col-lg-6 text-lg-end">
               <div className="d-inline-flex align-items-baseline gap-3">
                 <span className="display-6 fw-bold">
-                  {currentPrice.toFixed(2)}{' '}
+                  <PriceCell price={currentPrice} />{' '}
                   <small className="fs-5 text-secondary">{profile.currency}</small>
                 </span>
-                <span className={`badge ${isUp ? 'bg-success' : 'bg-danger'} fs-5`}>
-                  {isUp ? '+' : ''}
-                  {dailyChange.toFixed(2)}% (1D)
-                </span>
+                <PercentChange value={dailyChange} badge className="fs-5" />
               </div>
 
               <div className="text-secondary small mt-2">
                 Zakres dzienny:{' '}
                 <strong className="text-light">
-                  {profile.dailyLow.toFixed(2)} – {profile.dailyHigh.toFixed(2)}
+                  {formatPrice(profile.dailyLow)} – {formatPrice(profile.dailyHigh)}
                 </strong>{' '}
                 | Zakres 52W:{' '}
                 <strong className="text-light">
-                  {profile.low52Week.toFixed(2)} – {profile.high52Week.toFixed(2)}
+                  {formatPrice(profile.low52Week)} – {formatPrice(profile.high52Week)}
                 </strong>
               </div>
 
-              <div className="mt-3 d-flex justify-content-lg-end gap-2 align-items-center">
+              <div className="mt-3 d-flex flex-wrap justify-content-lg-end gap-2 align-items-center">
                 <Link
                   to={`/compare?tickers=${encodeURIComponent(profile.ticker)},AAPL,MSFT`}
                   className="btn btn-outline-info btn-sm"
                 >
-                  Porównaj na wykresie z innymi spółkami
+                  Porównaj na wykresie
                 </Link>
 
                 {token && watchlists.length > 0 && (
-                  <button
-                    className="btn btn-warning btn-sm fw-semibold"
-                    type="button"
-                    onClick={() => handleAddToWatchlist(watchlists[0].id)}
-                  >
-                    + Dodaj do obserwowanych ({watchlists[0].name})
-                  </button>
+                  <div className="input-group input-group-sm" style={{ width: 'auto' }}>
+                    {watchlists.length > 1 && (
+                      <select
+                        className="form-select bg-black text-light border-secondary"
+                        value={selectedWatchlistId}
+                        onChange={(e) => setSelectedWatchlistId(Number(e.target.value))}
+                      >
+                        {watchlists.map((wl) => (
+                          <option key={wl.id} value={wl.id}>
+                            {wl.name}
+                          </option>
+                        ))}
+                      </select>
+                    )}
+                    <button
+                      className={`btn fw-semibold ${
+                        alreadyInSelectedList ? 'btn-outline-success' : 'btn-warning text-dark'
+                      }`}
+                      type="button"
+                      disabled={alreadyInSelectedList}
+                      onClick={handleAddToWatchlist}
+                    >
+                      {alreadyInSelectedList
+                        ? '✓ Na liście'
+                        : `+ Dodaj${watchlists.length === 1 ? ` (${watchlists[0].name})` : ''}`}
+                    </button>
+                  </div>
                 )}
                 {watchMsg && <span className="badge bg-success">{watchMsg}</span>}
               </div>
@@ -285,11 +215,10 @@ export default function CompanyProfilePage() {
         </div>
       </div>
 
-      {/* 2. Wykres Notowań i Wolumenu (TradingView Lightweight Charts) */}
       <div className="card bg-dark border-secondary text-light mb-4">
         <div className="card-header border-secondary d-flex flex-wrap justify-content-between align-items-center gap-2">
           <span className="fw-bold">
-            Interaktywny Wykres Notowań oraz Wolumenu Obrotu ({profile.ticker})
+            Wykres Notowań oraz Wolumenu Obrotu ({profile.ticker})
           </span>
 
           <div className="d-flex gap-3">
@@ -309,7 +238,7 @@ export default function CompanyProfilePage() {
                 }`}
                 onClick={() => setChartType('Area')}
               >
-                Liniowy / Obszarowy (+ Wolumen)
+                Liniowy / Obszarowy
               </button>
             </div>
 
@@ -318,7 +247,9 @@ export default function CompanyProfilePage() {
                 <button
                   key={rng}
                   className={`btn ${
-                    chartRange === rng ? 'btn-info text-dark fw-bold' : 'btn-outline-secondary text-light'
+                    chartRange === rng
+                      ? 'btn-info text-dark fw-bold'
+                      : 'btn-outline-secondary text-light'
                   }`}
                   onClick={() => setChartRange(rng)}
                 >
@@ -329,11 +260,17 @@ export default function CompanyProfilePage() {
           </div>
         </div>
         <div className="card-body">
-          <div ref={chartContainerRef} style={{ width: '100%', height: 410 }} />
+          {chartData && chartData.length > 0 ? (
+            <StockPriceChart data={chartData} chartType={chartType} range={chartRange} />
+          ) : (
+            <StatusView
+              empty
+              emptyMessage="Brak danych wykresu dla wybranego zakresu. Zsynchronizuj historię w panelu Admina."
+            />
+          )}
         </div>
       </div>
 
-      {/* 3. Wskaźniki Wyceny Rynkowej ORAZ Wyliczane Metryki Statystyczne i Ryzyka */}
       <div className="row g-4 mb-4">
         {!profile.isIndex && (
           <div className="col-lg-6">
@@ -343,64 +280,70 @@ export default function CompanyProfilePage() {
             </h6>
             <div className="row g-2">
               <div className="col-6">
-                <div className="card bg-dark border-secondary text-light h-100">
+                <div
+                  className="card bg-dark border-secondary text-light h-100"
+                  title="Cena do Zysku (Price / Earnings TTM) – ile jednostek waluty rynek płaci za 1 jednostkę zysku netto."
+                >
                   <div className="card-body py-2">
-                    <div className="text-secondary small">Wskaźnik C/Z (P/E)</div>
-                    <div className="fs-4 fw-bold">{peRatio ? peRatio.toFixed(2) : 'N/A'}</div>
+                    <div className="text-secondary small">Wskaźnik C/Z (P/E) &#9432;</div>
+                    <div className="fs-4 fw-bold">{formatRatio(peRatio)}</div>
                     <div className="small text-secondary">
                       Sektor:{' '}
                       <strong className="text-info">
-                        {profile.sectorBenchmark.avgPeRatio?.toFixed(2) ?? '—'}
+                        {formatRatio(profile.sectorBenchmark.avgPeRatio)}
                       </strong>
                     </div>
                   </div>
                 </div>
               </div>
               <div className="col-6">
-                <div className="card bg-dark border-secondary text-light h-100">
+                <div
+                  className="card bg-dark border-secondary text-light h-100"
+                  title="Cena do Wartości Księgowej (Price / Book Value) – relacja kapitalizacji rynkowej do kapitału własnego spółki."
+                >
                   <div className="card-body py-2">
-                    <div className="text-secondary small">Wskaźnik C/WK (P/BV)</div>
-                    <div className="fs-4 fw-bold">
-                      {profile.pbRatio ? profile.pbRatio.toFixed(2) : 'N/A'}
-                    </div>
+                    <div className="text-secondary small">Wskaźnik C/WK (P/BV) &#9432;</div>
+                    <div className="fs-4 fw-bold">{formatRatio(profile.pbRatio)}</div>
                     <div className="small text-secondary">
                       Sektor:{' '}
                       <strong className="text-info">
-                        {profile.sectorBenchmark.avgPbRatio?.toFixed(2) ?? '—'}
+                        {formatRatio(profile.sectorBenchmark.avgPbRatio)}
                       </strong>
                     </div>
                   </div>
                 </div>
               </div>
               <div className="col-6">
-                <div className="card bg-dark border-secondary text-light h-100">
+                <div
+                  className="card bg-dark border-secondary text-light h-100"
+                  title="Wartość Przedsiębiorstwa (Kapitalizacja + Dług - Gotówka) do wyniku operacyjnego EBITDA. Pozwala porównywać spółki o różnym zadłużeniu."
+                >
                   <div className="card-body py-2">
-                    <div className="text-secondary small">EV / EBITDA</div>
-                    <div className="fs-4 fw-bold">
-                      {profile.evToEbitda ? profile.evToEbitda.toFixed(2) : 'N/A'}
-                    </div>
+                    <div className="text-secondary small">EV / EBITDA &#9432;</div>
+                    <div className="fs-4 fw-bold">{formatRatio(profile.evToEbitda)}</div>
                     <div className="small text-secondary">
                       Sektor:{' '}
                       <strong className="text-info">
-                        {profile.sectorBenchmark.avgEvToEbitda?.toFixed(2) ?? '—'}
+                        {formatRatio(profile.sectorBenchmark.avgEvToEbitda)}
                       </strong>
                     </div>
                   </div>
                 </div>
               </div>
               <div className="col-6">
-                <div className="card bg-dark border-secondary text-light h-100">
+                <div
+                  className="card bg-dark border-secondary text-light h-100"
+                  title="Stopa Dywidendy (Dividend Yield) – procentowy stosunek rocznej dywidendy na akcję do bieżącego kursu."
+                >
                   <div className="card-body py-2">
-                    <div className="text-secondary small">Stopa Dywidendy</div>
+                    <div className="text-secondary small">Stopa Dywidendy &#9432;</div>
                     <div className="fs-4 fw-bold text-success">
                       {profile.dividendYield ? `${profile.dividendYield.toFixed(2)}%` : '0.00%'}
                     </div>
                     <div className="small text-secondary">
                       Sektor:{' '}
                       <strong className="text-info">
-                        {profile.sectorBenchmark.avgDividendYield
-                          ? `${profile.sectorBenchmark.avgDividendYield.toFixed(2)}%`
-                          : '—'}
+                        {formatRatio(profile.sectorBenchmark.avgDividendYield, '%')}
                       </strong>
                     </div>
                   </div>
@@ -410,17 +353,19 @@ export default function CompanyProfilePage() {
           </div>
         )}
 
-        {/* Karta Metryk Statystycznych i Ryzyka (Zmienność, Beta, Maximum Drawdown, Zwrot 1Y) */}
         <div className={profile.isIndex ? 'col-12' : 'col-lg-6'}>
           <h6 className="fw-bold mb-2">
-            Wyliczane Metryki Statystyczne i Miary Ryzyka (Horyzont 1Y względem{' '}
+            Wyliczane Metryki Statystyczne i Miary Ryzyka (1Y względem{' '}
             <span className="text-warning">{profile.benchmarkTicker}</span>)
           </h6>
           <div className="row g-2">
             <div className="col-6">
-              <div className="card bg-dark border-secondary text-light h-100">
+              <div
+                className="card bg-dark border-secondary text-light h-100"
+                title="Zannualizowane odchylenie standardowe dziennych stóp zwrotu (pomnożone przez pierwiastek z 252 sesji). Wyższa wartość oznacza większe ryzyko cenowe."
+              >
                 <div className="card-body py-2">
-                  <div className="text-secondary small">Zmienność Historyczna (&sigma; roczna)</div>
+                  <div className="text-secondary small">Zmienność Historyczna (&sigma;) &#9432;</div>
                   <div className="fs-4 fw-bold text-warning">
                     {profile.volatilityPct.toFixed(2)}%
                   </div>
@@ -429,20 +374,26 @@ export default function CompanyProfilePage() {
               </div>
             </div>
             <div className="col-6">
-              <div className="card bg-dark border-secondary text-light h-100">
+              <div
+                className="card bg-dark border-secondary text-light h-100"
+                title="Współczynnik Beta mierzy wrażliwość akcji na ruchy indeksu. Beta > 1 oznacza większą zmienność niż rynek, Beta < 1 mniejszą."
+              >
                 <div className="card-body py-2">
-                  <div className="text-secondary small">Współczynnik Beta (&beta;)</div>
+                  <div className="text-secondary small">Współczynnik Beta (&beta;) &#9432;</div>
                   <div className="fs-4 fw-bold text-info">{profile.beta.toFixed(2)}</div>
                   <div className="small text-secondary">
-                    Wrażliwość na wahania {profile.benchmarkTicker}
+                    Wrażliwość na {profile.benchmarkTicker}
                   </div>
                 </div>
               </div>
             </div>
             <div className="col-6">
-              <div className="card bg-dark border-secondary text-light h-100">
+              <div
+                className="card bg-dark border-secondary text-light h-100"
+                title="Maximum Drawdown (MDD) – największy procentowy spadek wartości inwestycji od lokalnego szczytu do kolejnego dołka w badanym roku."
+              >
                 <div className="card-body py-2">
-                  <div className="text-secondary small">Maksymalne Obsunięcie (Max Drawdown)</div>
+                  <div className="text-secondary small">Maks. Obsunięcie (MDD) &#9432;</div>
                   <div className="fs-4 fw-bold text-danger">
                     {profile.maxDrawdownPct.toFixed(2)}%
                   </div>
@@ -453,17 +404,12 @@ export default function CompanyProfilePage() {
             <div className="col-6">
               <div className="card bg-dark border-secondary text-light h-100">
                 <div className="card-body py-2">
-                  <div className="text-secondary small">Roczna Stopa Zwrotu (1Y Return)</div>
-                  <div
-                    className={`fs-4 fw-bold ${
-                      profile.return1YPct >= 0 ? 'text-success' : 'text-danger'
-                    }`}
-                  >
-                    {profile.return1YPct > 0 ? '+' : ''}
-                    {profile.return1YPct.toFixed(2)}%
+                  <div className="text-secondary small">Roczna Stopa Zwrotu (1Y)</div>
+                  <div className="fs-4 fw-bold">
+                    <PercentChange value={profile.return1YPct} />
                   </div>
                   <div className="small text-secondary">
-                    Marża netto: {profile.netMarginPct !== null ? `${profile.netMarginPct}%` : '—'}
+                    Marża netto: {formatRatio(profile.netMarginPct, '%')}
                   </div>
                 </div>
               </div>
@@ -472,13 +418,11 @@ export default function CompanyProfilePage() {
         </div>
       </div>
 
-      {/* 4. Historyczne Sprawozdania Finansowe (Kwartalne Q vs Roczne FY) */}
       {!profile.isIndex && (
         <div className="card bg-dark border-secondary text-light">
           <div className="card-header border-secondary d-flex justify-content-between align-items-center">
             <span className="fw-bold">
-              Historyczne Sprawozdania Finansowe (Przychody, Zysk Netto, Zadłużenie w mln{' '}
-              {profile.currency})
+              Historyczne Sprawozdania Finansowe (w mln {profile.currency})
             </span>
 
             <div className="btn-group btn-group-sm">
@@ -506,31 +450,25 @@ export default function CompanyProfilePage() {
           </div>
 
           <div className="card-body">
-            {financials.length === 0 ? (
-              <div className="text-center py-4 text-secondary">
-                Brak pobranych sprawozdań finansowych. Przejdź do zakładki Admin i pobierz dane
-                historyczne.
-              </div>
+            {!financials || financials.length === 0 ? (
+              <StatusView
+                empty
+                emptyMessage="Brak pobranych sprawozdań finansowych. Zsynchronizuj historię w panelu Admina."
+              />
             ) : (
               <>
                 <div className="row g-4 mb-4">
                   <div className="col-lg-6">
                     <h6 className="text-secondary small fw-semibold mb-2">
-                      Przychody ze sprzedaży vs Zysk Netto vs EBITDA (mln {profile.currency})
+                      Przychody vs Zysk Netto vs EBITDA (mln {profile.currency})
                     </h6>
-                    <div style={{ height: 280 }}>
+                    <div style={{ height: 270 }}>
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={financialChartData}>
                           <CartesianGrid strokeDasharray="3 3" stroke="#343a40" />
                           <XAxis dataKey="period" stroke="#adb5bd" />
                           <YAxis stroke="#adb5bd" />
-                          <Tooltip
-                            contentStyle={{
-                              backgroundColor: '#212529',
-                              borderColor: '#495057',
-                              color: '#fff',
-                            }}
-                          />
+                          <Tooltip contentStyle={DARK_TOOLTIP_STYLE} />
                           <Legend />
                           <Bar dataKey="Przychody" fill="#0d6efd" />
                           <Bar dataKey="EBITDA" fill="#ffc107" />
@@ -544,19 +482,13 @@ export default function CompanyProfilePage() {
                     <h6 className="text-secondary small fw-semibold mb-2">
                       Poziom Zadłużenia vs Kapitał Własny (mln {profile.currency})
                     </h6>
-                    <div style={{ height: 280 }}>
+                    <div style={{ height: 270 }}>
                       <ResponsiveContainer width="100%" height="100%">
                         <BarChart data={financialChartData}>
                           <CartesianGrid strokeDasharray="3 3" stroke="#343a40" />
                           <XAxis dataKey="period" stroke="#adb5bd" />
                           <YAxis stroke="#adb5bd" />
-                          <Tooltip
-                            contentStyle={{
-                              backgroundColor: '#212529',
-                              borderColor: '#495057',
-                              color: '#fff',
-                            }}
-                          />
+                          <Tooltip contentStyle={DARK_TOOLTIP_STYLE} />
                           <Legend />
                           <Bar dataKey="Zadluzenie" name="Zadłużenie Całkowite" fill="#dc3545" />
                           <Bar dataKey="KapitalWlasny" name="Kapitał Własny" fill="#20c997" />
@@ -567,15 +499,15 @@ export default function CompanyProfilePage() {
                 </div>
 
                 <div className="table-responsive">
-                  <table className="table table-dark table-hover table-sm align-middle mb-0">
+                  <table className="table table-dark table-hover table-sm table-compact align-middle mb-0 w-100">
                     <thead>
                       <tr className="text-secondary small">
                         <th>Okres</th>
                         <th>Data bilansu</th>
                         <th className="text-end">Przychody</th>
-                        <th className="text-end">Dynamika r/r</th>
+                        <th className="text-end">Przychody r/r</th>
                         <th className="text-end">Zysk Netto</th>
-                        <th className="text-end">Dynamika r/r</th>
+                        <th className="text-end">Zysk r/r</th>
                         <th className="text-end">EBITDA</th>
                         <th className="text-end">Marża Netto</th>
                         <th className="text-end">Zadłużenie</th>
@@ -588,47 +520,25 @@ export default function CompanyProfilePage() {
                           <td className="fw-bold">{rep.periodLabel}</td>
                           <td className="text-secondary small">{rep.reportDate}</td>
                           <td className="text-end fw-semibold">
-                            {(rep.revenue / 1_000_000).toFixed(1)}M
+                            {formatCompactMoney(rep.revenue)}
                           </td>
-                          <td
-                            className={`text-end small ${
-                              (rep.revenueYoYPct ?? 0) > 0
-                                ? 'text-success'
-                                : (rep.revenueYoYPct ?? 0) < 0
-                                ? 'text-danger'
-                                : 'text-secondary'
-                            }`}
-                          >
-                            {rep.revenueYoYPct !== null
-                              ? `${rep.revenueYoYPct > 0 ? '+' : ''}${rep.revenueYoYPct}%`
-                              : '—'}
+                          <td className="text-end small">
+                            <PercentChange value={rep.revenueYoYPct} />
                           </td>
                           <td className="text-end fw-semibold">
-                            {(rep.netIncome / 1_000_000).toFixed(1)}M
+                            {formatCompactMoney(rep.netIncome)}
                           </td>
-                          <td
-                            className={`text-end small ${
-                              (rep.netIncomeYoYPct ?? 0) > 0
-                                ? 'text-success'
-                                : (rep.netIncomeYoYPct ?? 0) < 0
-                                ? 'text-danger'
-                                : 'text-secondary'
-                            }`}
-                          >
-                            {rep.netIncomeYoYPct !== null
-                              ? `${rep.netIncomeYoYPct > 0 ? '+' : ''}${rep.netIncomeYoYPct}%`
-                              : '—'}
+                          <td className="text-end small">
+                            <PercentChange value={rep.netIncomeYoYPct} />
                           </td>
-                          <td className="text-end">{(rep.ebitda / 1_000_000).toFixed(1)}M</td>
+                          <td className="text-end">{formatCompactMoney(rep.ebitda)}</td>
                           <td className="text-end text-info">
-                            {rep.netMarginPct !== null ? `${rep.netMarginPct}%` : '—'}
+                            {formatRatio(rep.netMarginPct, '%')}
                           </td>
                           <td className="text-end text-warning">
-                            {(rep.totalDebt / 1_000_000).toFixed(1)}M
+                            {formatCompactMoney(rep.totalDebt)}
                           </td>
-                          <td className="text-end">
-                            {rep.debtToEquityRatio !== null ? rep.debtToEquityRatio.toFixed(2) : '—'}
-                          </td>
+                          <td className="text-end">{formatRatio(rep.debtToEquityRatio)}</td>
                         </tr>
                       ))}
                     </tbody>

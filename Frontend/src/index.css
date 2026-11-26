@@ -1,17 +1,40 @@
 html, body, #root {
-    margin: 0;
-    padding: 0;
-    width: 100%;
-    min-height: 100vh;
-    background-color: #121418;
-    color: #f8f9fa;
-    overflow-x: hidden;
+  margin: 0;
+  padding: 0;
+  width: 100%;
+  min-height: 100vh;
+  background-color: #121418;
+  color: #f8f9fa;
+  overflow-x: hidden;
 }
 
-/* Kompaktowe tabele mieszczące wszystkie kolumny bez dolnego scrollbara */
 .table-compact th,
 .table-compact td {
-    padding: 0.45rem 0.5rem;
-    font-size: 0.875rem;
-    white-space: nowrap;
+  padding: 0.42rem 0.5rem;
+  font-size: 0.85rem;
+  white-space: nowrap;
+}
+
+@keyframes flashUp {
+  0% { background-color: rgba(25, 135, 84, 0.45); }
+  100% { background-color: transparent; }
+}
+
+@keyframes flashDown {
+  0% { background-color: rgba(220, 53, 69, 0.45); }
+  100% { background-color: transparent; }
+}
+
+.price-flash-up {
+  animation: flashUp 0.7s ease-out;
+}
+
+.price-flash-down {
+  animation: flashDown 0.7s ease-out;
+}
+
+.search-dropdown-item:hover,
+.search-dropdown-item.active {
+  background-color: #0dcaf0 !important;
+  color: #000 !important;
 }

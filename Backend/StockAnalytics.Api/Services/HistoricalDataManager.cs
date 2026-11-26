@@ -1,17 +1,21 @@
 ﻿using System.Text.Json;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
+using StockAnalytics.Api.Configuration;
 using StockAnalytics.Api.Data;
+using StockAnalytics.Api.Dtos;
 using StockAnalytics.Api.Entities;
+using StockAnalytics.Api.Services.Providers;
 
 namespace StockAnalytics.Api.Services;
 
 public class HistoricalDataManager(
     IServiceScopeFactory scopeFactory,
-    YahooFinanceService yahooService,
-    AlpacaMarketService alpacaService,
-    StooqMarketService stooqService,
-    IConfiguration configuration,
-    ILogger<HistoricalDataManager> logger)
+    IEnumerable<IHistoricalCandleProvider> candleProviders,
+    IFundamentalsProvider fundamentalsProvider,
+    IOptions<MarketDataOptions> options,
+    ILogger<HistoricalDataManager> logger,
+    SecEdgarService secEdgarService)
 {
     private readonly SemaphoreSlim _syncLock = new(1, 1);
 
@@ -21,26 +25,43 @@ public class HistoricalDataManager(
     public int TotalCount { get; private set; }
     public DateTime? LastHistoricalSyncUtc { get; private set; }
 
-    public string GetSnapshotFilePath()
-    {
-        var fileName = configuration["MarketData:SnapshotFileName"] ?? "initial-historical-snapshot.json";
-        return Path.Combine(AppContext.BaseDirectory, "Data", fileName);
-    }
+    public string GetSnapshotFilePath() =>
+        Path.Combine(AppContext.BaseDirectory, "Data", options.Value.SnapshotFileName);
 
-    /// <summary>
-    /// Wykonywane przy starcie kontenera zgodnie z opcją StartupHistoricalMode ("FromFile", "FromApiIfEmpty", "None").
-    /// </summary>
-    public async Task InitializeOnStartupAsync(CancellationToken ct = default)
+    public async Task<AdminSystemStatusDto> GetSystemStatusAsync(CancellationToken ct = default)
     {
-        var mode = configuration["MarketData:StartupHistoricalMode"] ?? "FromFile";
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
-        bool hasAnyCandles = await db.HistoricalCandles.AnyAsync(ct);
-        if (hasAnyCandles)
+        var stats = new DatabaseStatsDto(
+            CompaniesCount: await db.Companies.CountAsync(ct),
+            SyncedCompaniesCount: await db.Companies.CountAsync(c => c.IsHistoricalDataSynced, ct),
+            HistoricalCandlesCount: await db.HistoricalCandles.CountAsync(ct),
+            IntradayQuotesCount: await db.IntradayQuotes.CountAsync(ct),
+            FinancialReportsCount: await db.FinancialReports.CountAsync(ct)
+        );
+
+        return new AdminSystemStatusDto(
+            StartupMode: options.Value.StartupHistoricalMode,
+            AlpacaConfigured: options.Value.IsAlpacaConfigured,
+            SnapshotFileExists: File.Exists(GetSnapshotFilePath()),
+            IsSyncRunning: IsSyncRunning,
+            SyncStatusMessage: CurrentStatusMessage,
+            SyncProgress: new SyncProgressDto(ProcessedCount, TotalCount),
+            LastHistoricalSyncUtc: LastHistoricalSyncUtc,
+            DatabaseStats: stats
+        );
+    }
+
+    public async Task InitializeOnStartupAsync(CancellationToken ct = default)
+    {
+        var mode = options.Value.StartupHistoricalMode;
+        using var scope = scopeFactory.CreateScope();
+        var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+        if (await db.HistoricalCandles.AnyAsync(ct))
         {
-            logger.LogInformation("Baza danych zawiera już dane historyczne. Tryb startowy ({Mode}) pominięty.", mode);
-            CurrentStatusMessage = "Dane historyczne obecne w bazie PostgreSQL.";
+            CurrentStatusMessage = "Dane historyczne obecne w bazie danych.";
             return;
         }
 
@@ -49,38 +70,32 @@ public class HistoricalDataManager(
             var path = GetSnapshotFilePath();
             if (File.Exists(path))
             {
-                logger.LogInformation("Wczytywanie danych historycznych z pliku Snapshot: {Path}", path);
-                await ImportFromSnapshotFileAsync(ct);
+                await using var stream = File.OpenRead(path);
+                await ImportFromSnapshotStreamAsync(stream, ct);
             }
             else
             {
-                logger.LogInformation("Brak pliku Snapshot ({Path}). Strona działa w trybie bieżącym – możesz pobrać historię w panelu Admina.", path);
-                CurrentStatusMessage = "Brak pliku Snapshot – oczekuje na komendę Admina.";
+                CurrentStatusMessage = "Brak pliku Snapshot.";
             }
         }
         else if (string.Equals(mode, "FromApiIfEmpty", StringComparison.OrdinalIgnoreCase))
         {
-            logger.LogInformation("Tryb FromApiIfEmpty: Uruchamianie pobrania historii w tle...");
-            _ = Task.Run(() => SyncHistoricalDataFromApisAsync("auto", CancellationToken.None), ct);
+            _ = Task.Run(() => SyncHistoricalDataFromApisAsync("auto", "auto", true, CancellationToken.None), ct);
         }
         else
         {
-            logger.LogInformation("Tryb startowy 'None': Aplikacja uruchomiona wyłącznie ze słownikiem spółek (zbieranie bieżące).");
-            CurrentStatusMessage = "Tryb tylko bieżący (None) – historia na żądanie Admina.";
+            CurrentStatusMessage = "Tryb tylko bieżący (None).";
         }
     }
 
-    /// <summary>
-    /// Pobiera dane historyczne z API na żądanie administratora.
-    /// Parametr candleProvider: "auto" (Yahoo + fallback Stooq/Alpaca), "yahoo", "stooq", "alpaca".
-    /// </summary>
-    public async Task SyncHistoricalDataFromApisAsync(string candleProvider = "auto", CancellationToken ct = default)
+    public async Task SyncHistoricalDataFromApisAsync(
+        string usProvider = "auto",
+        string plProvider = "auto",
+        bool includeFundamentals = true,
+        CancellationToken ct = default)
     {
         if (!await _syncLock.WaitAsync(0, ct))
-        {
-            logger.LogWarning("Synchronizacja historyczna już trwa.");
             return;
-        }
 
         IsSyncRunning = true;
         try
@@ -88,7 +103,7 @@ public class HistoricalDataManager(
             using var scope = scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
-            int years = configuration.GetValue<int>("MarketData:InitialBackfillYears", 5);
+            int years = options.Value.InitialBackfillYears;
             var companies = await db.Companies.OrderBy(c => c.Id).ToListAsync(ct);
 
             TotalCount = companies.Count;
@@ -98,50 +113,30 @@ public class HistoricalDataManager(
             {
                 ct.ThrowIfCancellationRequested();
                 ProcessedCount++;
-                CurrentStatusMessage = $"[{ProcessedCount}/{TotalCount}] Pobieranie historii dla {company.Ticker} ({candleProvider.ToUpper()})...";
-                logger.LogInformation("{Status}", CurrentStatusMessage);
 
-                // 1. Pobieranie świec dziennych OHLCV wg wybranego dostawcy (Dual-System)
-                List<CandleData> candles = [];
+                string selectedProvider = company.Currency == "PLN" ? plProvider : usProvider;
+                if (string.Equals(selectedProvider, "none", StringComparison.OrdinalIgnoreCase))
+                    continue;
 
-                if (string.Equals(candleProvider, "stooq", StringComparison.OrdinalIgnoreCase))
-                {
-                    candles = await stooqService.GetHistoricalCandlesAsync(company.Ticker, years, ct);
-                }
-                else if (string.Equals(candleProvider, "alpaca", StringComparison.OrdinalIgnoreCase))
-                {
-                    candles = await alpacaService.GetHistoricalCandlesAsync(company.Ticker, years, ct);
-                    if (candles.Count == 0)
-                        candles = await yahooService.GetHistoricalCandlesAsync(company.Ticker, years, ct);
-                }
-                else // "auto" lub "yahoo"
-                {
-                    candles = await yahooService.GetHistoricalCandlesAsync(company.Ticker, years, ct);
-                    if (candles.Count == 0)
-                    {
-                        logger.LogInformation("Fallback świec historycznych dla {Ticker} -> próba przez Stooq/Alpaca", company.Ticker);
-                        candles = company.Currency == "USD" && alpacaService.IsConfigured
-                            ? await alpacaService.GetHistoricalCandlesAsync(company.Ticker, years, ct)
-                            : await stooqService.GetHistoricalCandlesAsync(company.Ticker, years, ct);
-                    }
-                }
+                CurrentStatusMessage = $"[{ProcessedCount}/{TotalCount}] {company.Ticker} ({company.Currency}) -> {selectedProvider.ToUpper()}...";
 
+                var candles = await FetchCandlesWithFallbackAsync(company, selectedProvider, years, ct);
                 if (candles.Count > 0)
                 {
                     await UpsertHistoricalCandlesAsync(db, company.Id, candles, ct);
+                    await db.SaveChangesAsync(ct);
                 }
 
-                // 2. Pobranie gęstych notowań 5-minutowych z ostatnich 5 sesji (Intraday Backfill)
-                var intradayPoints = await yahooService.GetRecentIntradayBackfillAsync(company.Ticker, ct);
+                var intradayPoints = await fundamentalsProvider.GetRecentIntradayBackfillAsync(company.Ticker, ct);
                 if (intradayPoints.Count > 0)
                 {
                     await UpsertIntradayPointsAsync(db, company.Id, intradayPoints, ct);
+                    await db.SaveChangesAsync(ct);
                 }
 
-                // 3. Pobranie sprawozdań finansowych (Q i FY) oraz wskaźników wyceny (tylko dla spółek)
-                if (!company.IsIndex)
+                if (includeFundamentals && !company.IsIndex)
                 {
-                    var bundle = await yahooService.GetFundamentalsAndReportsAsync(company.Ticker, ct);
+                    var bundle = await fundamentalsProvider.GetFundamentalsAndReportsAsync(company.Ticker, ct);
                     if (bundle is not null)
                     {
                         if (bundle.SharesOutstanding > 0) company.SharesOutstanding = bundle.SharesOutstanding;
@@ -152,13 +147,16 @@ public class HistoricalDataManager(
                         if (bundle.DividendYield.HasValue) company.DividendYield = bundle.DividendYield;
 
                         if (bundle.Reports.Count > 0)
-                        {
                             await UpsertFinancialReportsAsync(db, company.Id, bundle.Reports, ct);
-                        }
+                    }
+                    if (company.Currency == "USD")
+                    {
+                        var secReports = await secEdgarService.GetExtendedUsReportsAsync(company.Ticker, ct);
+                        if (secReports.Count > 0)
+                            await UpsertFinancialReportsAsync(db, company.Id, secReports, ct);
                     }
                 }
 
-                // 4. Uzupełnienie aktualnego kursu ze świec, jeśli spółka nie miała jeszcze odczytu Live
                 if (company.CurrentPrice <= 0 && candles.Count > 0)
                 {
                     var last = candles.Last();
@@ -178,16 +176,15 @@ public class HistoricalDataManager(
                 ValuationCalculator.RecalculateRatiosFromReports(company, savedReports);
                 await ValuationCalculator.UpdateWeeklyMetricsAsync(db, company, ct);
 
-                company.IsHistoricalDataSynced = candles.Count > 0;
+                company.IsHistoricalDataSynced = company.IsHistoricalDataSynced || candles.Count > 0;
                 company.LastUpdated = DateTime.UtcNow;
 
                 await db.SaveChangesAsync(ct);
-                await Task.Delay(350, ct); // Bezpieczny odstęp dla darmowych API
+                await Task.Delay(900, ct);
             }
 
             LastHistoricalSyncUtc = DateTime.UtcNow;
-            CurrentStatusMessage = $"Zakończono pomyślnie synchronizację dla {TotalCount} podmiotów.";
-            logger.LogInformation("{Status}", CurrentStatusMessage);
+            CurrentStatusMessage = $"Zakończono synchronizację (USA: {usProvider.ToUpper()}, GPW: {plProvider.ToUpper()}).";
         }
         catch (Exception ex)
         {
@@ -201,11 +198,38 @@ public class HistoricalDataManager(
         }
     }
 
-    /// <summary>
-    /// Eksportuje całą zawartość analityczną bazy danych do pojedynczego pliku JSON (dołączanego do kodu projektu).
-    /// </summary>
-    public async Task<(bool Success, string FilePath, int CandlesCount, int ReportsCount)> ExportToSnapshotFileAsync(
-        CancellationToken ct = default)
+    public async Task<string> ClearHistoricalDataAsync(CancellationToken ct = default)
+    {
+        if (IsSyncRunning)
+            throw new InvalidOperationException("Nie można wyczyścić bazy podczas trwającej synchronizacji.");
+
+        await _syncLock.WaitAsync(ct);
+        try
+        {
+            using var scope = scopeFactory.CreateScope();
+            var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
+
+            int deletedCandles = await db.HistoricalCandles.ExecuteDeleteAsync(ct);
+            int deletedIntraday = await db.IntradayQuotes.ExecuteDeleteAsync(ct);
+            int deletedReports = await db.FinancialReports.ExecuteDeleteAsync(ct);
+
+            await db.Companies.ExecuteUpdateAsync(s => s
+                .SetProperty(c => c.IsHistoricalDataSynced, false)
+                .SetProperty(c => c.WeeklyChangePct, 0m)
+                .SetProperty(c => c.WeeklyVolume, 0L), ct);
+
+            LastHistoricalSyncUtc = null;
+            CurrentStatusMessage = $"Wyczyszczono bazę: usunięto {deletedCandles} świec, {deletedIntraday} pkt intraday oraz {deletedReports} raportów.";
+            logger.LogInformation("{Status}", CurrentStatusMessage);
+            return CurrentStatusMessage;
+        }
+        finally
+        {
+            _syncLock.Release();
+        }
+    }
+
+    public async Task<(byte[] Bytes, string FileName)> ExportSnapshotBytesAsync(CancellationToken ct = default)
     {
         using var scope = scopeFactory.CreateScope();
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
@@ -240,73 +264,50 @@ public class HistoricalDataManager(
                 PbRatio = c.PbRatio,
                 EvToEbitda = c.EvToEbitda,
                 DividendYield = c.DividendYield,
-                HistoricalCandles = c.HistoricalCandles
-                    .OrderBy(h => h.Date)
-                    .Select(h => new CandleData(h.Date, h.Open, h.High, h.Low, h.Close, h.Volume))
-                    .ToList(),
-                IntradayQuotes = c.IntradayQuotes
-                    .OrderBy(q => q.Timestamp)
-                    .Select(q => new IntradayPointData(q.Timestamp, q.Price, q.Volume))
-                    .ToList(),
-                FinancialReports = c.FinancialReports
-                    .OrderByDescending(r => r.ReportDate)
-                    .Select(r => new FinancialReportData(
-                        r.PeriodType, r.FiscalYear, r.FiscalQuarter, r.ReportDate,
-                        r.Revenue, r.NetIncome, r.Ebitda, r.TotalDebt, r.CashAndEquiv, r.TotalEquity))
-                    .ToList()
+                HistoricalCandles = c.HistoricalCandles.OrderBy(h => h.Date).Select(h => new CandleData(h.Date, h.Open, h.High, h.Low, h.Close, h.Volume)).ToList(),
+                IntradayQuotes = c.IntradayQuotes.OrderBy(q => q.Timestamp).Select(q => new IntradayPointData(q.Timestamp, q.Price, q.Volume)).ToList(),
+                FinancialReports = c.FinancialReports.OrderByDescending(r => r.ReportDate).Select(r => new FinancialReportData(
+                    r.PeriodType, r.FiscalYear, r.FiscalQuarter, r.ReportDate, r.Revenue, r.NetIncome, r.Ebitda, r.TotalDebt, r.CashAndEquiv, r.TotalEquity)).ToList()
             }).ToList()
         };
 
-        var filePath = GetSnapshotFilePath();
-        Directory.CreateDirectory(Path.GetDirectoryName(filePath)!);
-
-        var json = JsonSerializer.Serialize(snapshot, new JsonSerializerOptions { WriteIndented = false });
-        await File.WriteAllTextAsync(filePath, json, ct);
+        var bytes = JsonSerializer.SerializeToUtf8Bytes(snapshot);
+        var fileName = $"stock-analytics-snapshot-{DateTime.UtcNow:yyyyMMdd-HHmm}.json";
 
         int totalCandles = snapshot.Companies.Sum(c => c.HistoricalCandles.Count);
         int totalReports = snapshot.Companies.Sum(c => c.FinancialReports.Count);
+        CurrentStatusMessage = $"Wygenerowano plik Snapshot.";
 
-        CurrentStatusMessage = $"Wyeksportowano Snapshot do pliku ({totalCandles} świec, {totalReports} raportów).";
-        logger.LogInformation("{Status} Ścieżka: {Path}", CurrentStatusMessage, filePath);
-
-        return (true, filePath, totalCandles, totalReports);
+        return (bytes, fileName);
     }
 
-    /// <summary>
-    /// Wczytuje dane historyczne i finansowe z lokalnego pliku JSON bezpośrednio do bazy PostgreSQL.
-    /// </summary>
-    public async Task<(bool Success, string Message)> ImportFromSnapshotFileAsync(CancellationToken ct = default)
+    public async Task<string> ImportFromSnapshotStreamAsync(Stream jsonStream, CancellationToken ct = default)
     {
-        var filePath = GetSnapshotFilePath();
-        if (!File.Exists(filePath))
-            return (false, $"Plik Snapshot nie istnieje w ścieżce: {filePath}");
+        if (IsSyncRunning)
+            throw new InvalidOperationException("Poczekaj na zakończenie trwającej operacji.");
 
         await _syncLock.WaitAsync(ct);
         IsSyncRunning = true;
         try
         {
-            CurrentStatusMessage = "Wczytywanie danych historycznych z lokalnego pliku Snapshot...";
-            var json = await File.ReadAllTextAsync(filePath, ct);
-            var snapshot = JsonSerializer.Deserialize<DatabaseSnapshotFile>(json, new JsonSerializerOptions
-            {
-                PropertyNameCaseInsensitive = true
-            });
+            CurrentStatusMessage = "Przetwarzanie pliku Snapshot";
+            var snapshot = await JsonSerializer.DeserializeAsync<DatabaseSnapshotFile>(
+                jsonStream,
+                new JsonSerializerOptions { PropertyNameCaseInsensitive = true },
+                ct);
 
             if (snapshot is null || snapshot.Companies.Count == 0)
-                return (false, "Plik Snapshot jest pusty lub uszkodzony.");
+                throw new ArgumentException("Przesłany plik Snapshot jest pusty lub ma nieprawidłowy format.");
 
             using var scope = scopeFactory.CreateScope();
             var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
-
             var dbCompanies = await db.Companies.ToDictionaryAsync(c => c.Ticker, StringComparer.OrdinalIgnoreCase, ct);
 
-            int importedCandles = 0;
-            int importedReports = 0;
+            int importedCandles = 0, importedReports = 0;
 
             foreach (var item in snapshot.Companies)
             {
-                if (!dbCompanies.TryGetValue(item.Ticker, out var company))
-                    continue;
+                if (!dbCompanies.TryGetValue(item.Ticker, out var company)) continue;
 
                 company.SharesOutstanding = item.SharesOutstanding;
                 company.CurrentPrice = item.CurrentPrice;
@@ -333,11 +334,15 @@ public class HistoricalDataManager(
             }
 
             await db.SaveChangesAsync(ct);
+
+            foreach (var company in dbCompanies.Values)
+            {
+                await ValuationCalculator.UpdateWeeklyMetricsAsync(db, company, ct);
+            }
+            await db.SaveChangesAsync(ct);
             LastHistoricalSyncUtc = DateTime.UtcNow;
             CurrentStatusMessage = $"Zaimportowano z pliku Snapshot: {importedCandles} nowych świec i {importedReports} raportów.";
-            logger.LogInformation("{Status}", CurrentStatusMessage);
-
-            return (true, CurrentStatusMessage);
+            return CurrentStatusMessage;
         }
         finally
         {
@@ -346,77 +351,106 @@ public class HistoricalDataManager(
         }
     }
 
-    private static async Task<int> UpsertHistoricalCandlesAsync(
-        AppDbContext db, int companyId, List<CandleData> candles, CancellationToken ct)
+    private async Task<List<CandleData>> FetchCandlesWithFallbackAsync(
+        Company company, string requestedProvider, int years, CancellationToken ct)
     {
-        var existingDates = await db.HistoricalCandles
-            .Where(h => h.CompanyId == companyId)
-            .Select(h => h.Date)
-            .ToHashSetAsync(ct);
+        var eligible = candleProviders.Where(p => p.IsAvailable && p.CanHandle(company)).ToList();
 
-        var newEntities = candles
-            .Where(c => !existingDates.Contains(c.Date))
-            .Select(c => new HistoricalCandle
+        if (string.Equals(requestedProvider, "auto", StringComparison.OrdinalIgnoreCase))
+        {
+            var autoChain = eligible
+                .OrderBy(p => p.ProviderName switch
+                {
+                    "yahoo" => 0,
+                    "alpaca" => 1,
+                    _ => 2
+                })
+                .ToList();
+
+            foreach (var provider in autoChain)
             {
-                CompanyId = companyId,
-                Date = c.Date,
-                Open = c.Open,
-                High = c.High,
-                Low = c.Low,
-                Close = c.Close,
-                Volume = c.Volume
-            })
-            .ToList();
+                var candles = await provider.GetHistoricalCandlesAsync(company.Ticker, years, ct);
+                if (candles.Count > 0) return candles;
+            }
+            return [];
+        }
 
-        if (newEntities.Count > 0)
-            await db.HistoricalCandles.AddRangeAsync(newEntities, ct);
+        var chosen = eligible.FirstOrDefault(p => string.Equals(p.ProviderName, requestedProvider, StringComparison.OrdinalIgnoreCase));
+        if (chosen is not null)
+        {
+            return await chosen.GetHistoricalCandlesAsync(company.Ticker, years, ct);
+        }
 
+        var yahoo = eligible.FirstOrDefault(p => p.ProviderName == "yahoo");
+        return yahoo is not null ? await yahoo.GetHistoricalCandlesAsync(company.Ticker, years, ct) : [];
+    }
+
+    private static async Task<int> UpsertHistoricalCandlesAsync(AppDbContext db, int companyId, List<CandleData> candles, CancellationToken ct)
+    {
+        var existingDates = await db.HistoricalCandles.Where(h => h.CompanyId == companyId).Select(h => h.Date).ToHashSetAsync(ct);
+        var newEntities = candles.Where(c => !existingDates.Contains(c.Date)).Select(c => new HistoricalCandle
+        {
+            CompanyId = companyId,
+            Date = c.Date,
+            Open = c.Open,
+            High = c.High,
+            Low = c.Low,
+            Close = c.Close,
+            Volume = c.Volume
+        }).ToList();
+
+        if (newEntities.Count > 0) await db.HistoricalCandles.AddRangeAsync(newEntities, ct);
         return newEntities.Count;
     }
 
-    private static async Task UpsertIntradayPointsAsync(
-        AppDbContext db, int companyId, List<IntradayPointData> points, CancellationToken ct)
+    private static async Task UpsertIntradayPointsAsync(AppDbContext db, int companyId, List<IntradayPointData> points, CancellationToken ct)
     {
-        var existingTimestamps = await db.IntradayQuotes
-            .Where(q => q.CompanyId == companyId)
-            .Select(q => q.Timestamp)
-            .ToHashSetAsync(ct);
+        var existing = await db.IntradayQuotes.Where(q => q.CompanyId == companyId).Select(q => q.Timestamp).ToHashSetAsync(ct);
+        var newEntities = points.Where(p => !existing.Contains(p.TimestampUtc)).Select(p => new IntradayQuote
+        {
+            CompanyId = companyId,
+            Timestamp = p.TimestampUtc,
+            Price = p.Price,
+            Volume = p.Volume
+        }).ToList();
 
-        var newEntities = points
-            .Where(p => !existingTimestamps.Contains(p.TimestampUtc))
-            .Select(p => new IntradayQuote
-            {
-                CompanyId = companyId,
-                Timestamp = p.TimestampUtc,
-                Price = p.Price,
-                Volume = p.Volume
-            })
-            .ToList();
-
-        if (newEntities.Count > 0)
-            await db.IntradayQuotes.AddRangeAsync(newEntities, ct);
+        if (newEntities.Count > 0) await db.IntradayQuotes.AddRangeAsync(newEntities, ct);
     }
 
-    private static async Task<int> UpsertFinancialReportsAsync(
-        AppDbContext db, int companyId, List<FinancialReportData> reports, CancellationToken ct)
+    private static async Task<int> UpsertFinancialReportsAsync(AppDbContext db, int companyId, List<FinancialReportData> reports, CancellationToken ct)
     {
-        var existingKeys = await db.FinancialReports
+        var dbReports = await db.FinancialReports
             .Where(r => r.CompanyId == companyId)
-            .Select(r => new { r.PeriodType, r.FiscalYear, r.FiscalQuarter })
             .ToListAsync(ct);
 
-        var keySet = existingKeys
-            .Select(k => $"{k.PeriodType}_{k.FiscalYear}_{k.FiscalQuarter ?? 0}")
-            .ToHashSet();
+        var localReports = db.FinancialReports.Local
+            .Where(r => r.CompanyId == companyId)
+            .ToList();
 
-        var newEntities = new List<FinancialReport>();
+        var existingByKey = new Dictionary<string, FinancialReport>();
+        foreach (var existing in dbReports.Concat(localReports))
+        {
+            var key = $"{existing.PeriodType}_{existing.FiscalYear}_{existing.FiscalQuarter ?? 0}";
+            existingByKey.TryAdd(key, existing);
+        }
+
+        int addedCount = 0;
         foreach (var r in reports)
         {
             var key = $"{r.PeriodType}_{r.FiscalYear}_{r.FiscalQuarter ?? 0}";
-            if (!keySet.Add(key))
+            if (existingByKey.TryGetValue(key, out var existing))
+            {
+                existing.ReportDate = r.ReportDate;
+                if (r.Revenue != 0m) existing.Revenue = r.Revenue;
+                if (r.NetIncome != 0m) existing.NetIncome = r.NetIncome;
+                if (r.Ebitda != 0m) existing.Ebitda = r.Ebitda;
+                if (r.TotalDebt != 0m) existing.TotalDebt = r.TotalDebt;
+                if (r.CashAndEquiv != 0m) existing.CashAndEquiv = r.CashAndEquiv;
+                if (r.TotalEquity != 0m) existing.TotalEquity = r.TotalEquity;
                 continue;
+            }
 
-            newEntities.Add(new FinancialReport
+            var entity = new FinancialReport
             {
                 CompanyId = companyId,
                 PeriodType = r.PeriodType,
@@ -429,12 +463,12 @@ public class HistoricalDataManager(
                 TotalDebt = r.TotalDebt,
                 CashAndEquiv = r.CashAndEquiv,
                 TotalEquity = r.TotalEquity
-            });
+            };
+            existingByKey[key] = entity;
+            await db.FinancialReports.AddAsync(entity, ct);
+            addedCount++;
         }
 
-        if (newEntities.Count > 0)
-            await db.FinancialReports.AddRangeAsync(newEntities, ct);
-
-        return newEntities.Count;
+        return addedCount;
     }
 }

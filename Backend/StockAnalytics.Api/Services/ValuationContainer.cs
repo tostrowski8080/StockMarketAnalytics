@@ -1,14 +1,12 @@
 ﻿using Microsoft.EntityFrameworkCore;
 using StockAnalytics.Api.Data;
 using StockAnalytics.Api.Entities;
+using StockAnalytics.Api.Dtos;
 
 namespace StockAnalytics.Api.Services;
 
 public static class ValuationCalculator
 {
-    /// <summary>
-    /// Aktualizuje bieżące notowania spółki, wylicza zmianę 1D, obrót oraz dynamicznie przelicza wskaźniki wyceny.
-    /// </summary>
     public static void ApplyLiveQuoteToCompany(
         Company company,
         LiveQuoteData quote,
@@ -31,21 +29,17 @@ public static class ValuationCalculator
         if (quote.DailyLow > 0)
             company.DailyLow = company.DailyLow > 0 ? Math.Min(company.DailyLow, quote.DailyLow) : quote.DailyLow;
 
-        // Zachowujemy wyższy wolumen (np. skonsolidowany z Yahoo vs cząstkowy z IEX Alpaca)
         if (quote.DailyVolume > 0)
             company.DailyVolume = Math.Max(company.DailyVolume, quote.DailyVolume);
 
-        // 1. Zmiana dzienna (1D %)
         if (company.PreviousClose > 0)
         {
             company.DailyChangePct = Math.Round(
                 ((company.CurrentPrice - company.PreviousClose) / company.PreviousClose) * 100m, 4);
         }
 
-        // 2. Wartość obrotu dziennego (Cena * Wolumen)
         company.DailyTurnover = Math.Round(company.CurrentPrice * company.DailyVolume, 2);
 
-        // 3. Przeliczenie kapitalizacji i wskaźników wyceny (tylko dla spółek, nie dla indeksów)
         if (!company.IsIndex)
         {
             if (company.SharesOutstanding > 0)
@@ -59,9 +53,6 @@ public static class ValuationCalculator
         company.LastUpdated = DateTime.UtcNow;
     }
 
-    /// <summary>
-    /// Przelicza wskaźniki C/Z, C/WK oraz EV/EBITDA na podstawie kapitalizacji i sprawozdań finansowych.
-    /// </summary>
     public static void RecalculateRatiosFromReports(Company company, IReadOnlyList<FinancialReport> reports)
     {
         if (company.IsIndex || company.MarketCap <= 0 || reports.Count == 0)
@@ -79,7 +70,6 @@ public static class ValuationCalculator
         if (latestReport is null)
             return;
 
-        // Suma zysku netto i EBITDA z ostatnich 4 kwartałów (TTM) lub z ostatniego raportu rocznego
         decimal ttmNetIncome = quarterlyReports.Count == 4
             ? quarterlyReports.Sum(r => r.NetIncome)
             : reports.Where(r => r.PeriodType == "FY").OrderByDescending(r => r.ReportDate).FirstOrDefault()?.NetIncome ?? 0m;
@@ -88,19 +78,16 @@ public static class ValuationCalculator
             ? quarterlyReports.Sum(r => r.Ebitda)
             : reports.Where(r => r.PeriodType == "FY").OrderByDescending(r => r.ReportDate).FirstOrDefault()?.Ebitda ?? 0m;
 
-        // C/Z (P/E Ratio) - wyliczamy tylko dla dodatniego zysku netto
         if (ttmNetIncome > 0)
         {
             company.PeRatio = Math.Round(company.MarketCap / ttmNetIncome, 4);
         }
 
-        // C/WK (P/BV Ratio) - wyliczamy dla dodatniego kapitału własnego
         if (latestReport.TotalEquity > 0)
         {
             company.PbRatio = Math.Round(company.MarketCap / latestReport.TotalEquity, 4);
         }
 
-        // EV/EBITDA = (MarketCap + TotalDebt - Cash) / EBITDA TTM
         if (ttmEbitda > 0)
         {
             decimal enterpriseValue = company.MarketCap + latestReport.TotalDebt - latestReport.CashAndEquiv;
@@ -111,9 +98,6 @@ public static class ValuationCalculator
         }
     }
 
-    /// <summary>
-    /// Przelicza zmianę tygodniową (1W %) oraz tygodniowy wolumen na podstawie 5 ostatnich sesji w HistoricalCandles.
-    /// </summary>
     public static async Task UpdateWeeklyMetricsAsync(AppDbContext db, Company company, CancellationToken ct)
     {
         var recentCandles = await db.HistoricalCandles
@@ -125,21 +109,22 @@ public static class ValuationCalculator
         if (recentCandles.Count == 0)
             return;
 
-        var fiveDaysAgoCandle = recentCandles.Count >= 5 ? recentCandles[4] : recentCandles.Last();
+        bool latestIsCurrentPrice = Math.Abs(recentCandles[0].Close - company.CurrentPrice) < 0.0001m;
+        int targetIndex = latestIsCurrentPrice && recentCandles.Count >= 6
+            ? 5
+            : Math.Min(4, recentCandles.Count - 1);
+
+        var fiveDaysAgoCandle = recentCandles[targetIndex];
         if (fiveDaysAgoCandle.Close > 0 && company.CurrentPrice > 0)
         {
             company.WeeklyChangePct = Math.Round(
                 ((company.CurrentPrice - fiveDaysAgoCandle.Close) / fiveDaysAgoCandle.Close) * 100m, 4);
         }
 
-        long pastFourDaysVolume = recentCandles.Take(4).Sum(c => c.Volume);
+        long pastFourDaysVolume = recentCandles.Skip(latestIsCurrentPrice ? 1 : 0).Take(4).Sum(c => c.Volume);
         company.WeeklyVolume = pastFourDaysVolume + company.DailyVolume;
     }
 
-    /// <summary>
-    /// Naturalna konwersja danych teraźniejszych w historyczne:
-    /// Agreguje zebrane punkty z tabeli IntradayQuotes z zakończonych dni w dzienne świece HistoricalCandles.
-    /// </summary>
     public static async Task RolloverIntradayToHistoricalCandlesAsync(AppDbContext db, int companyId, CancellationToken ct)
     {
         var todayUtc = DateOnly.FromDateTime(DateTime.UtcNow);
@@ -185,7 +170,6 @@ public static class ValuationCalculator
             await db.HistoricalCandles.AddRangeAsync(newCandles, ct);
         }
 
-        // Czyszczenie najstarszych punktów Intraday (> 7 dni), by utrzymać lekkość tabeli sesyjnej
         var cutoffDate = DateTime.UtcNow.AddDays(-7);
         await db.IntradayQuotes
             .Where(q => q.CompanyId == companyId && q.Timestamp < cutoffDate)

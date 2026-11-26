@@ -11,10 +11,6 @@ public record CompanyRiskMetrics(
 
 public static class RiskStatisticsCalculator
 {
-    /// <summary>
-    /// Wylicza z 1-rocznych świec dziennych: stopę zwrotu 1Y, zmienność zannualizowaną,
-    /// współczynnik Beta względem indeksu referencyjnego oraz Maximum Drawdown (MDD).
-    /// </summary>
     public static CompanyRiskMetrics Calculate(
         IReadOnlyList<HistoricalCandle> stockCandles,
         IReadOnlyList<HistoricalCandle> benchmarkCandles)
@@ -24,14 +20,12 @@ public static class RiskStatisticsCalculator
 
         var ordered = stockCandles.OrderBy(c => c.Date).ToList();
 
-        // 1. Roczna stopa zwrotu (1Y Return %)
         decimal firstClose = ordered.First().Close;
         decimal lastClose = ordered.Last().Close;
         decimal return1Y = firstClose > 0
             ? Math.Round(((lastClose - firstClose) / firstClose) * 100m, 2)
             : 0m;
 
-        // 2. Maximum Drawdown (MDD %) - największy spadek od szczytu do kolejnego dołka
         decimal peak = ordered[0].Close;
         decimal maxDrawdown = 0m;
 
@@ -42,13 +36,12 @@ public static class RiskStatisticsCalculator
 
             if (peak > 0)
             {
-                decimal dd = ((c.Close - peak) / peak) * 100m; // wartość ujemna lub 0
+                decimal dd = ((c.Close - peak) / peak) * 100m;
                 if (dd < maxDrawdown)
                     maxDrawdown = dd;
             }
         }
 
-        // 3. Dzienne stopy zwrotu spółki oraz zmienność historyczna (Odchylenie std * sqrt(252))
         var dailyReturns = new List<double>(ordered.Count - 1);
         var returnByDate = new Dictionary<DateOnly, double>();
 
@@ -71,7 +64,6 @@ public static class RiskStatisticsCalculator
             volatilityAnnualized = stdDevDaily * Math.Sqrt(252.0) * 100.0;
         }
 
-        // 4. Współczynnik Beta = Cov(R_stock, R_market) / Var(R_market)
         double beta = 1.0;
         if (benchmarkCandles.Count >= 5)
         {

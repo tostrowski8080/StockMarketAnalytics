@@ -1,66 +1,138 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
-import { useEffect, useState, useCallback } from 'react';
-import { api } from '../api';
+import React, { useRef, useState } from 'react';
+import { adminApi, type PlProviderOption, type UsProviderOption } from '../api/adminApi';
+import { StatusView } from '../components/common/StatusView';
+import { useApiData } from '../hooks/useApiData';
+import type { AdminSystemStatus } from '../types';
+import { getApiErrorMessage } from '../utils/formatters';
 
 export default function AdminPage() {
-  const [status, setStatus] = useState<any>(null);
-  const [actionMsg, setActionMsg] = useState<string>('');
+  const { data: status, loading, error, refetch } = useApiData<AdminSystemStatus>(
+    (signal) => adminApi.getStatus(signal),
+    [],
+    3500
+  );
 
-  const fetchStatus = useCallback(() => {
-    api
-      .get('/admin/status')
-      .then((res) => setStatus(res.data))
-      .catch((err) => console.error('Błąd statusu admina:', err));
-  }, []);
+  const [usProvider, setUsProvider] = useState<UsProviderOption>('auto');
+  const [plProvider, setPlProvider] = useState<PlProviderOption>('auto');
+  const [includeFundamentals, setIncludeFundamentals] = useState<boolean>(true);
 
-  useEffect(() => {
-    fetchStatus();
-    const poll = setInterval(fetchStatus, 3500);
-    return () => clearInterval(poll);
-  }, [fetchStatus]);
+  const [selectedFile, setSelectedFile] = useState<File | null>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
 
-  const triggerSync = async (provider: string) => {
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [busyAction, setBusyAction] = useState<string | null>(null);
+  const [feedback, setFeedback] = useState<{ type: 'info' | 'success' | 'danger'; text: string } | null>(null);
+
+  const handleSync = async () => {
+    setFeedback(null);
+    setBusyAction('sync');
     try {
-      const res = await api.post(`/admin/sync-history?provider=${provider}`);
-      setActionMsg(res.data.message);
-      fetchStatus();
-    } catch (e: any) {
-      setActionMsg(e.response?.data?.message || 'Błąd synchronizacji');
+      const res = await adminApi.syncHistory(usProvider, plProvider, includeFundamentals);
+      setFeedback({ type: 'info', text: res.message });
+      refetch();
+    } catch (err) {
+      setFeedback({ type: 'danger', text: getApiErrorMessage(err) });
+    } finally {
+      setBusyAction(null);
     }
   };
 
-  const exportSnapshot = async () => {
-    setActionMsg('Eksportowanie bazy do pliku JSON...');
-    const res = await api.post('/admin/export-snapshot');
-    setActionMsg(res.data.message);
-    fetchStatus();
-  };
-
-  const importSnapshot = async () => {
-    setActionMsg('Wczytywanie danych z pliku Snapshot...');
+  const handleDownloadSnapshot = async () => {
+    setFeedback(null);
+    setBusyAction('download');
     try {
-      const res = await api.post('/admin/import-snapshot');
-      setActionMsg(res.data.message);
-      fetchStatus();
-    } catch (e: any) {
-      setActionMsg(e.response?.data?.message || 'Brak pliku Snapshot');
+      await adminApi.downloadSnapshot();
+      setFeedback({ type: 'success', text: 'Rozpoczęto pobieranie pliku Snapshot JSON na dysk.' });
+      refetch();
+    } catch (err) {
+      setFeedback({ type: 'danger', text: getApiErrorMessage(err) });
+    } finally {
+      setBusyAction(null);
     }
   };
 
-  if (!status) {
-    return <div className="text-center py-5 text-secondary">Ładowanie panelu administratora...</div>;
+  const handleUploadSnapshot = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!selectedFile) return;
+
+    setFeedback(null);
+    setBusyAction('upload');
+    try {
+      const res = await adminApi.uploadSnapshot(selectedFile);
+      setFeedback({ type: 'success', text: res.message });
+      setSelectedFile(null);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+      refetch();
+    } catch (err) {
+      setFeedback({ type: 'danger', text: getApiErrorMessage(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  const handleClearHistorical = async () => {
+    setFeedback(null);
+    setBusyAction('clear');
+    try {
+      const res = await adminApi.clearHistoricalData();
+      setFeedback({ type: 'success', text: res.message });
+      setConfirmClear(false);
+      refetch();
+    } catch (err) {
+      setFeedback({ type: 'danger', text: getApiErrorMessage(err) });
+    } finally {
+      setBusyAction(null);
+    }
+  };
+
+  if (loading && !status) {
+    return <StatusView loading />;
   }
+
+  if (error && !status) {
+    return <StatusView error={error} onRetry={refetch} />;
+  }
+
+  if (!status) return null;
+
+  const isLocked = status.isSyncRunning || busyAction !== null;
+  const progressPct =
+    status.syncProgress.totalCount > 0
+      ? Math.round((status.syncProgress.processedCount / status.syncProgress.totalCount) * 100)
+      : 0;
 
   return (
     <div>
-      <h4 className="fw-bold mb-3">Panel Administratora – Zarządzanie Bazą i Źródłami API</h4>
+      <div className="d-flex flex-wrap justify-content-between align-items-center mb-3 gap-2">
+        <div>
+          <h4 className="fw-bold mb-0">Panel Administratora</h4>
+          <small className="text-secondary">
+            Tryb startowy: <strong className="text-info">{status.startupMode}</strong> | Klucze Alpaca Markets:{' '}
+            <strong className={status.alpacaConfigured ? 'text-success' : 'text-warning'}>
+              {status.alpacaConfigured ? 'Skonfigurowane' : 'Brak kluczy'}
+            </strong>
+          </small>
+        </div>
+      </div>
+
+      {feedback && (
+        <div className={`alert alert-${feedback.type} py-2 small d-flex justify-content-between align-items-center`}>
+          <span>{feedback.text}</span>
+          <button
+            type="button"
+            className="btn-close btn-close-white"
+            style={{ fontSize: '0.65rem' }}
+            onClick={() => setFeedback(null)}
+          />
+        </div>
+      )}
 
       <div className="row g-3 mb-4">
         <div className="col-md-3">
           <div className="card bg-dark border-secondary text-white">
-            <div className="card-body">
-              <h6 className="text-secondary small">Zsynchronizowane Spółki</h6>
-              <h3>
+            <div className="card-body py-3">
+              <div className="text-secondary small">Zsynchronizowane Spółki</div>
+              <h3 className="mb-0">
                 {status.databaseStats.syncedCompaniesCount} / {status.databaseStats.companiesCount}
               </h3>
             </div>
@@ -68,9 +140,9 @@ export default function AdminPage() {
         </div>
         <div className="col-md-3">
           <div className="card bg-dark border-secondary text-white">
-            <div className="card-body">
-              <h6 className="text-secondary small">Świece Historyczne (OHLCV)</h6>
-              <h3 className="text-info">
+            <div className="card-body py-3">
+              <div className="text-secondary small">Świece Historyczne (OHLCV)</div>
+              <h3 className="text-info mb-0">
                 {status.databaseStats.historicalCandlesCount.toLocaleString()}
               </h3>
             </div>
@@ -78,9 +150,9 @@ export default function AdminPage() {
         </div>
         <div className="col-md-3">
           <div className="card bg-dark border-secondary text-white">
-            <div className="card-body">
-              <h6 className="text-secondary small">Punkty Sesyjne (Intraday)</h6>
-              <h3 className="text-warning">
+            <div className="card-body py-3">
+              <div className="text-secondary small">Punkty Sesyjne (Intraday)</div>
+              <h3 className="text-warning mb-0">
                 {status.databaseStats.intradayQuotesCount.toLocaleString()}
               </h3>
             </div>
@@ -88,9 +160,9 @@ export default function AdminPage() {
         </div>
         <div className="col-md-3">
           <div className="card bg-dark border-secondary text-white">
-            <div className="card-body">
-              <h6 className="text-secondary small">Raporty Finansowe (Q + FY)</h6>
-              <h3 className="text-success">
+            <div className="card-body py-3">
+              <div className="text-secondary small">Raporty Finansowe (Q + FY)</div>
+              <h3 className="text-success mb-0">
                 {status.databaseStats.financialReportsCount.toLocaleString()}
               </h3>
             </div>
@@ -98,52 +170,197 @@ export default function AdminPage() {
         </div>
       </div>
 
-      <div className="card bg-dark border-secondary text-white mb-4">
-        <div className="card-body">
-          <h5 className="card-title mb-2">Operacje na Danych Historycznych i Plikach Snapshot</h5>
-          <p className="text-secondary small mb-3">
+      <div className="card bg-dark border-secondary text-light mb-4">
+        <div className="card-header border-secondary d-flex justify-content-between align-items-center">
+          <span className="fw-bold">1. Pobieranie Danych Historycznych z Zewnętrznych API</span>
+          <span className="small text-secondary">
             Status: <strong className="text-light">{status.syncStatusMessage}</strong>
-            {actionMsg && <span className="ms-3 badge bg-info text-dark">{actionMsg}</span>}
-          </p>
+          </span>
+        </div>
+        <div className="card-body">
+          {status.isSyncRunning && (
+            <div className="mb-3">
+              <div className="d-flex justify-content-between small mb-1">
+                <span className="text-info">{status.syncStatusMessage}</span>
+                <span>
+                  {status.syncProgress.processedCount} / {status.syncProgress.totalCount} ({progressPct}%)
+                </span>
+              </div>
+              <div className="progress bg-secondary" style={{ height: 10 }}>
+                <div
+                  className="progress-bar progress-bar-striped progress-bar-animated bg-info"
+                  style={{ width: `${progressPct}%` }}
+                />
+              </div>
+            </div>
+          )}
 
-          <div className="d-flex flex-wrap gap-2">
+          <div className="row g-4 mb-3">
+            <div className="col-md-6">
+              <div className="p-3 rounded border border-secondary bg-black bg-opacity-25 h-100">
+                <h6 className="fw-bold text-info mb-2">Rynek Amerykański (USA – NYSE / NASDAQ)</h6>
+                <p className="text-secondary small mb-2">
+                  Wybierz źródło świec historycznych OHLCV dla amerykańskich spółek oraz głównych indeksów:
+                </p>
+                <select
+                  className="form-select form-select-sm bg-dark text-light border-secondary"
+                  value={usProvider}
+                  onChange={(e) => setUsProvider(e.target.value as UsProviderOption)}
+                  disabled={isLocked}
+                >
+                  <option value="auto">Auto (Dual-System: Yahoo Finance + Fallback Alpaca / Stooq)</option>
+                  <option value="yahoo">Yahoo Finance API (v8/chart)</option>
+                  <option value="alpaca" disabled={!status.alpacaConfigured}>
+                    Alpaca Markets API v2 (IEX){!status.alpacaConfigured ? ' – brak kluczy w .env' : ''}
+                  </option>
+                  <option value="stooq">Stooq.pl (pliki CSV *.us)</option>
+                  <option value="none">Pomiń rynek USA (nie pobieraj)</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="col-md-6">
+              <div className="p-3 rounded border border-secondary bg-black bg-opacity-25 h-100">
+                <h6 className="fw-bold text-warning mb-2">Polska Giełda (GPW Warszawa – WIG20)</h6>
+                <p className="text-secondary small mb-2">
+                  Wybierz źródło świec historycznych OHLCV dla polskich spółek:
+                </p>
+                <select
+                  className="form-select form-select-sm bg-dark text-light border-secondary"
+                  value={plProvider}
+                  onChange={(e) => setPlProvider(e.target.value as PlProviderOption)}
+                  disabled={isLocked}
+                >
+                  <option value="auto">Auto (Dual-System: Yahoo Finance + Fallback Stooq.pl)</option>
+                  <option value="yahoo">Yahoo Finance API (.WA)</option>
+                  <option value="stooq">Stooq.pl (polskie pliki CSV)</option>
+                  <option value="none">Pomiń rynek polski (nie pobieraj)</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
+          <div className="d-flex flex-wrap justify-content-between align-items-center gap-3">
+            <div className="form-check">
+              <input
+                id="chk-fundamentals"
+                className="form-check-input"
+                type="checkbox"
+                checked={includeFundamentals}
+                onChange={(e) => setIncludeFundamentals(e.target.checked)}
+                disabled={isLocked}
+              />
+              <label className="form-check-label small" htmlFor="chk-fundamentals">
+                Pobierz również sprawozdania finansowe (Q + FY) oraz wskaźniki wyceny (Yahoo Finance)
+              </label>
+            </div>
+
             <button
-              className="btn btn-primary btn-sm"
-              disabled={status.isSyncRunning}
-              onClick={() => triggerSync('auto')}
+              className="btn btn-primary btn-sm fw-semibold px-4"
+              disabled={isLocked || (usProvider === 'none' && plProvider === 'none')}
+              onClick={handleSync}
             >
-              1. Pobierz pełną historię i raporty (Dual-System: Yahoo + Fallback)
-            </button>
-            <button
-              className="btn btn-outline-info btn-sm"
-              disabled={status.isSyncRunning}
-              onClick={() => triggerSync('stooq')}
-            >
-              Pobierz świece z polskiego Stooq.pl (CSV)
-            </button>
-            <button
-              className="btn btn-outline-warning btn-sm"
-              disabled={status.isSyncRunning}
-              onClick={() => triggerSync('alpaca')}
-            >
-              Pobierz świece USA z Alpaca Markets
-            </button>
-            <div className="vr mx-2 bg-secondary" />
-            <button
-              className="btn btn-success btn-sm"
-              disabled={status.isSyncRunning}
-              onClick={exportSnapshot}
-            >
-              Eksportuj bazę do pliku Snapshot (initial-historical-snapshot.json)
-            </button>
-            <button
-              className="btn btn-light btn-sm"
-              disabled={status.isSyncRunning || !status.snapshotFileExists}
-              onClick={importSnapshot}
-            >
-              Wczytaj bazę z pliku Snapshot ({status.snapshotFileExists ? 'Plik gotowy' : 'Brak pliku'})
+              {status.isSyncRunning ? 'Synchronizacja w toku' : 'Uruchom pobieranie danych historycznych'}
             </button>
           </div>
+        </div>
+      </div>
+
+      <div className="row g-4 mb-4">
+        <div className="col-lg-6">
+          <div className="card bg-dark border-secondary text-light h-100">
+            <div className="card-header border-secondary fw-bold">
+              2. Eksport Bazy do Pliku (Download Snapshot JSON)
+            </div>
+            <div className="card-body d-flex flex-column justify-content-between">
+              <p className="text-secondary small mb-3">
+                Generuje zrzut aktualnych świec OHLCV, punktów sesyjnych i raportów finansowych z bazy
+                danych i pobiera go jako plik <code>.json</code>.
+              </p>
+              <div>
+                <button
+                  className="btn btn-success btn-sm fw-semibold"
+                  disabled={isLocked}
+                  onClick={handleDownloadSnapshot}
+                >
+                  {busyAction === 'download' ? 'Generowanie pliku' : 'Pobierz Snapshot'}
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div className="col-lg-6">
+          <div className="card bg-dark border-secondary text-light h-100">
+            <div className="card-header border-secondary fw-bold">
+              3. Import Bazy z Pliku (Upload Snapshot JSON)
+            </div>
+            <div className="card-body">
+              <p className="text-secondary small mb-3">
+                Wgraj wcześniej wyeksportowany plik <code>.json</code>, aby natychmiast bazę danych bez
+                odpytywania zewnętrznych API giełdowych.
+              </p>
+              <form className="d-flex flex-wrap gap-2 align-items-center" onSubmit={handleUploadSnapshot}>
+                <input
+                  ref={fileInputRef}
+                  type="file"
+                  accept=".json,application/json"
+                  className="form-control form-control-sm bg-black text-light border-secondary"
+                  style={{ maxWidth: 320 }}
+                  onChange={(e) => setSelectedFile(e.target.files?.[0] ?? null)}
+                  disabled={isLocked}
+                />
+                <button
+                  type="submit"
+                  className="btn btn-info btn-sm text-dark fw-bold"
+                  disabled={isLocked || !selectedFile}
+                >
+                  {busyAction === 'upload' ? 'Importowanie' : 'Wgraj i zaimportuj'}
+                </button>
+              </form>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <div className="card bg-dark border-danger text-light">
+        <div className="card-header border-danger text-danger fw-bold">
+          4. Czyszczenie Danych Historycznych w Bazie
+        </div>
+        <div className="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
+          <p className="text-secondary small mb-0">
+            Usuwa wszystkie rekordy z tabel <code>HistoricalCandles</code>, <code>IntradayQuotes</code> oraz{' '}
+            <code>FinancialReports</code>. Słownik 34 spółek, konta użytkowników oraz ich listy obserwowanych pozostają
+            nienaruszone.
+          </p>
+
+          {confirmClear ? (
+            <div className="d-flex align-items-center gap-2">
+              <span className="small text-warning fw-semibold">Czy na pewno usunąć historię?</span>
+              <button
+                className="btn btn-danger btn-sm fw-bold"
+                disabled={isLocked}
+                onClick={handleClearHistorical}
+              >
+                {busyAction === 'clear' ? 'Czyszczenie' : 'Tak, wyczyść bazę'}
+              </button>
+              <button
+                className="btn btn-outline-secondary btn-sm text-light"
+                disabled={isLocked}
+                onClick={() => setConfirmClear(false)}
+              >
+                Anuluj
+              </button>
+            </div>
+          ) : (
+            <button
+              className="btn btn-outline-danger btn-sm fw-semibold"
+              disabled={isLocked}
+              onClick={() => setConfirmClear(true)}
+            >
+              Wyczyść dane historyczne
+            </button>
+          )}
         </div>
       </div>
     </div>
