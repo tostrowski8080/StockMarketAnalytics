@@ -38,3 +38,75 @@ html, body, #root {
   background-color: #0dcaf0 !important;
   color: #000 !important;
 }
+
+html, body, #root {
+  max-width: 100%;
+  overflow-x: hidden;
+}
+
+.table-responsive,
+.table-scroll-wrapper {
+  width: 100%;
+  overflow-x: auto;
+  -webkit-overflow-scrolling: touch;
+}
+
+@media (max-width: 991.98px) {
+  nav,
+  .navbar,
+  .navbar .container-fluid {
+    flex-wrap: wrap !important;
+    gap: 0.5rem;
+  }
+
+  .navbar-nav {
+    flex-direction: row !important;
+    flex-wrap: nowrap !important;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    max-width: 100%;
+    padding-bottom: 4px;
+    gap: 0.5rem;
+  }
+
+  .navbar-nav .nav-link {
+    white-space: nowrap;
+  }
+
+  .navbar form,
+  .navbar .search-wrapper {
+    width: 100% !important;
+    max-width: 100% !important;
+    order: 3;
+  }
+
+  table,
+  .table,
+  .table-compact {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    white-space: nowrap;
+  }
+
+  .d-flex {
+    flex-wrap: wrap;
+  }
+
+  .btn-group {
+    flex-wrap: wrap;
+    gap: 4px;
+  }
+
+  .container,
+  .container-fluid {
+    padding-left: 0.75rem;
+    padding-right: 0.75rem;
+  }
+
+  canvas,
+  svg.recharts-surface {
+    max-width: 100%;
+  }
+}

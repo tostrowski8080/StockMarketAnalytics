@@ -1,6 +1,7 @@
 ﻿using System.Text.Json;
 using Microsoft.AspNetCore.Identity;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
 using StockAnalytics.Api.Configuration;
 using StockAnalytics.Api.Entities;
 
@@ -15,23 +16,11 @@ public static class DbSeeder
         using var scope = serviceProvider.CreateScope();
         var dbContext = scope.ServiceProvider.GetRequiredService<AppDbContext>();
         var passwordHasher = scope.ServiceProvider.GetRequiredService<IPasswordHasher<AppUser>>();
+        var configuration = scope.ServiceProvider.GetRequiredService<IConfiguration>();
 
         await dbContext.Database.EnsureCreatedAsync();
 
-        if (!await dbContext.AppUsers.AnyAsync(u => u.Username.ToLower() == "admin"))
-        {
-            var adminUser = new AppUser
-            {
-                Username = "admin",
-                Role = AppConstants.Roles.Admin,
-                CreatedAt = DateTime.UtcNow
-            };
-            adminUser.PasswordHash = passwordHasher.HashPassword(adminUser, "admin123");
-
-            dbContext.AppUsers.Add(adminUser);
-            await dbContext.SaveChangesAsync();
-            logger.LogInformation("Utworzono domyślne konto administratora.");
-        }
+        await SeedAdminAccountsAsync(dbContext, passwordHasher, configuration, logger);
 
         var seedFilePath = Path.Combine(AppContext.BaseDirectory, "Data", "seed-companies.json");
         if (!File.Exists(seedFilePath))
@@ -69,6 +58,67 @@ public static class DbSeeder
             await dbContext.Companies.AddRangeAsync(newCompanies);
             await dbContext.SaveChangesAsync();
             logger.LogInformation("Zainicjalizowano słownik spółek: {Count} nowych podmiotów.", newCompanies.Count);
+        }
+    }
+
+    private static async Task SeedAdminAccountsAsync(
+        AppDbContext dbContext,
+        IPasswordHasher<AppUser> passwordHasher,
+        IConfiguration configuration,
+        ILogger logger)
+    {
+        var adminAccounts = configuration
+            .GetSection("AdminAccounts")
+            .Get<List<AdminAccountOptions>>() ?? [];
+
+        if (adminAccounts.Count == 0)
+        {
+            logger.LogWarning("Brak zdefiniowanych kont w sekcji AdminAccounts w konfiguracji.");
+            return;
+        }
+
+        var existingUsers = await dbContext.AppUsers.ToListAsync();
+        var existingByUsername = existingUsers.ToDictionary(u => u.Username, StringComparer.OrdinalIgnoreCase);
+
+        int createdCount = 0;
+        bool hasChanges = false;
+
+        foreach (var account in adminAccounts)
+        {
+            if (string.IsNullOrWhiteSpace(account.Username) || string.IsNullOrWhiteSpace(account.Password))
+                continue;
+
+            var normalizedUsername = account.Username.Trim();
+
+            if (existingByUsername.TryGetValue(normalizedUsername, out var existingUser))
+            {
+                if (!string.Equals(existingUser.Role, AppConstants.Roles.Admin, StringComparison.OrdinalIgnoreCase))
+                {
+                    existingUser.Role = AppConstants.Roles.Admin;
+                    hasChanges = true;
+                }
+                continue;
+            }
+
+            var adminUser = new AppUser
+            {
+                Username = normalizedUsername,
+                Role = AppConstants.Roles.Admin,
+                CreatedAt = DateTime.UtcNow
+            };
+            adminUser.PasswordHash = passwordHasher.HashPassword(adminUser, account.Password);
+
+            dbContext.AppUsers.Add(adminUser);
+            existingByUsername[normalizedUsername] = adminUser;
+            createdCount++;
+            hasChanges = true;
+        }
+
+        if (hasChanges)
+        {
+            await dbContext.SaveChangesAsync();
+            if (createdCount > 0)
+                logger.LogInformation("Utworzono {Count} kont(a) administratora z pliku konfiguracyjnego.", createdCount);
         }
     }
 }
