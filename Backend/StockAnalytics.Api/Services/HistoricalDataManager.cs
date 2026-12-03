@@ -352,13 +352,12 @@ public class HistoricalDataManager(
     }
 
     private async Task<List<CandleData>> FetchCandlesWithFallbackAsync(
-        Company company, string requestedProvider, int years, CancellationToken ct)
+            Company company, string requestedProvider, int years, CancellationToken ct)
     {
-        var eligible = candleProviders.Where(p => p.IsAvailable && p.CanHandle(company)).ToList();
-
         if (string.Equals(requestedProvider, "auto", StringComparison.OrdinalIgnoreCase))
         {
-            var autoChain = eligible
+            var autoChain = candleProviders
+                .Where(p => p.IsAvailable && p.CanHandle(company))
                 .OrderBy(p => p.ProviderName switch
                 {
                     "yahoo" => 0,
@@ -372,17 +371,31 @@ public class HistoricalDataManager(
                 var candles = await provider.GetHistoricalCandlesAsync(company.Ticker, years, ct);
                 if (candles.Count > 0) return candles;
             }
+
+            logger.LogWarning("Tryb AUTO: żaden z dostępnych dostawców nie zwrócił świec dla {Ticker}.", company.Ticker);
             return [];
         }
 
-        var chosen = eligible.FirstOrDefault(p => string.Equals(p.ProviderName, requestedProvider, StringComparison.OrdinalIgnoreCase));
-        if (chosen is not null)
+        var chosen = candleProviders.FirstOrDefault(p =>
+            string.Equals(p.ProviderName, requestedProvider, StringComparison.OrdinalIgnoreCase));
+
+        if (chosen is null)
         {
-            return await chosen.GetHistoricalCandlesAsync(company.Ticker, years, ct);
+            logger.LogWarning(
+                "Nieznany dostawca '{Provider}' dla {Ticker} — pominięto bez fallbacku.",
+                requestedProvider, company.Ticker);
+            return [];
         }
 
-        var yahoo = eligible.FirstOrDefault(p => p.ProviderName == "yahoo");
-        return yahoo is not null ? await yahoo.GetHistoricalCandlesAsync(company.Ticker, years, ct) : [];
+        if (!chosen.IsAvailable || !chosen.CanHandle(company))
+        {
+            logger.LogWarning(
+                "Dostawca '{Provider}' jest niedostępny lub nie obsługuje {Ticker} ({Currency}, IsIndex={IsIndex}) — pominięto bez fallbacku.",
+                chosen.ProviderName, company.Ticker, company.Currency, company.IsIndex);
+            return [];
+        }
+
+        return await chosen.GetHistoricalCandlesAsync(company.Ticker, years, ct);
     }
 
     private static async Task<int> UpsertHistoricalCandlesAsync(AppDbContext db, int companyId, List<CandleData> candles, CancellationToken ct)

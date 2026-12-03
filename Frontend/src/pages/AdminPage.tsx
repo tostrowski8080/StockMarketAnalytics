@@ -213,7 +213,6 @@ export default function AdminPage() {
                   <option value="alpaca" disabled={!status.alpacaConfigured}>
                     Alpaca Markets API v2 (IEX){!status.alpacaConfigured ? ' – brak kluczy w .env' : ''}
                   </option>
-                  <option value="stooq">Stooq.pl (pliki CSV *.us)</option>
                   <option value="none">Pomiń rynek USA (nie pobieraj)</option>
                 </select>
               </div>
@@ -330,7 +329,7 @@ export default function AdminPage() {
         <div className="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
           <p className="text-secondary small mb-0">
             Usuwa wszystkie rekordy z tabel <code>HistoricalCandles</code>, <code>IntradayQuotes</code> oraz{' '}
-            <code>FinancialReports</code>. Słownik 34 spółek, konta użytkowników oraz ich listy obserwowanych pozostają
+            <code>FinancialReports</code>. Słownik spółek, konta użytkowników oraz ich listy obserwowanych pozostają
             nienaruszone.
           </p>
 
