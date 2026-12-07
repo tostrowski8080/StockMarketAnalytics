@@ -16,6 +16,9 @@ export interface AdminSystemStatus {
     processedCount: number;
     totalCount: number;
   };
+  liveUsProvider: string;
+  livePlProvider: string;
+  isLiveFeedEnabled: boolean;
   lastHistoricalSyncUtc: string | null;
   databaseStats: DatabaseStats;
 }

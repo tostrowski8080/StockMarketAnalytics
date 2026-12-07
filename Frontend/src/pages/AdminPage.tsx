@@ -1,5 +1,6 @@
-import React, { useRef, useState } from 'react';
-import { adminApi, type PlProviderOption, type UsProviderOption } from '../api/adminApi';
+/* eslint-disable react-hooks/set-state-in-effect */
+import React, { useEffect, useRef, useState } from 'react';
+import { adminApi, type PlProviderOption, type UsProviderOption, type PlLiveProviderOption, type UsLiveProviderOption } from '../api/adminApi';
 import { StatusView } from '../components/common/StatusView';
 import { useApiData } from '../hooks/useApiData';
 import type { AdminSystemStatus } from '../types';
@@ -12,6 +13,10 @@ export default function AdminPage() {
     3500
   );
 
+  const [liveUsProvider, setLiveUsProvider] = useState<UsLiveProviderOption>('auto');
+  const [livePlProvider, setLivePlProvider] = useState<PlLiveProviderOption>('auto');
+  const [liveInitialized, setLiveInitialized] = useState(false);
+
   const [usProvider, setUsProvider] = useState<UsProviderOption>('auto');
   const [plProvider, setPlProvider] = useState<PlProviderOption>('auto');
   const [includeFundamentals, setIncludeFundamentals] = useState<boolean>(true);
@@ -22,6 +27,28 @@ export default function AdminPage() {
   const [confirmClear, setConfirmClear] = useState(false);
   const [busyAction, setBusyAction] = useState<string | null>(null);
   const [feedback, setFeedback] = useState<{ type: 'info' | 'success' | 'danger'; text: string } | null>(null);
+
+  useEffect(() => {
+    if (status && !liveInitialized) {
+        setLiveUsProvider(status.liveUsProvider as UsLiveProviderOption);
+        setLivePlProvider(status.livePlProvider as PlLiveProviderOption);
+        setLiveInitialized(true);
+        }
+    }, [status, liveInitialized]);
+
+    const handleSaveLiveSettings = async () => {
+      setFeedback(null);
+      setBusyAction('live');
+      try {
+        const res = await adminApi.updateLiveSettings(liveUsProvider, livePlProvider);
+        setFeedback({ type: 'success', text: res.message });
+        refetch();
+      } catch (err) {
+        setFeedback({ type: 'danger', text: getApiErrorMessage(err) });
+      } finally {
+        setBusyAction(null);
+      }
+    };
 
   const handleSync = async () => {
     setFeedback(null);
@@ -178,7 +205,7 @@ export default function AdminPage() {
           </span>
         </div>
         <div className="card-body">
-          {status.isSyncRunning && (
+          {status.isSyncRunning && status.syncProgress.totalCount > 0 && (
             <div className="mb-3">
               <div className="d-flex justify-content-between small mb-1">
                 <span className="text-info">{status.syncStatusMessage}</span>
@@ -265,11 +292,70 @@ export default function AdminPage() {
         </div>
       </div>
 
+      <div className="card bg-dark border-secondary text-light mb-4">
+      <div className="card-header border-secondary d-flex justify-content-between align-items-center">
+        <span className="fw-bold">2. Pobieranie Danych Bieżących (Strumień Live)</span>
+        <span className={`badge ${status.isLiveFeedEnabled ? 'bg-success' : 'bg-secondary'}`}>
+          {status.isLiveFeedEnabled ? 'Tryb LIVE aktywny' : 'Tryb OFFLINE (wstrzymany)'}
+        </span>
+      </div>
+      <div className="card-body">
+        <div className="row g-4 mb-3">
+          <div className="col-md-6">
+            <div className="p-3 rounded border border-secondary bg-black bg-opacity-25 h-100">
+              <h6 className="fw-bold text-info mb-2">Rynek Amerykański (USA – Live)</h6>
+              <select
+                className="form-select form-select-sm bg-dark text-light border-secondary"
+                value={liveUsProvider}
+                onChange={(e) => setLiveUsProvider(e.target.value as UsLiveProviderOption)}
+                disabled={busyAction !== null}
+              >
+                <option value="auto">Auto (Alpaca Batch + Fallback Yahoo)</option>
+                <option value="alpaca" disabled={!status.alpacaConfigured}>
+                  Alpaca Markets API v2 (IEX){!status.alpacaConfigured ? ' – brak kluczy w .env' : ''}
+                </option>
+                <option value="yahoo">Yahoo Finance API (v8/chart)</option>
+                <option value="none">Pomiń rynek USA (nie pobieraj)</option>
+              </select>
+            </div>
+          </div>
+          <div className="col-md-6">
+            <div className="p-3 rounded border border-secondary bg-black bg-opacity-25 h-100">
+              <h6 className="fw-bold text-warning mb-2">Polska Giełda (GPW – Live)</h6>
+              <select
+                className="form-select form-select-sm bg-dark text-light border-secondary"
+                value={livePlProvider}
+                onChange={(e) => setLivePlProvider(e.target.value as PlLiveProviderOption)}
+                disabled={busyAction !== null}
+              >
+                <option value="auto">Auto (Yahoo Finance + Fallback Stooq.pl)</option>
+                <option value="yahoo">Yahoo Finance API (.WA)</option>
+                <option value="stooq">Stooq.pl (CSV)</option>
+                <option value="none">Pomiń rynek polski (nie pobieraj)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+        <div className="d-flex flex-wrap justify-content-between align-items-center gap-2">
+          <small className="text-secondary">
+            Pominięcie obu rynków przełącza aplikację w tryb <strong>OFFLINE</strong> (wstrzymuje zapytania workera w tle).
+          </small>
+          <button
+            className="btn btn-info btn-sm text-dark fw-bold px-4"
+            disabled={busyAction !== null}
+            onClick={handleSaveLiveSettings}
+          >
+            {busyAction === 'live' ? 'Zapisywanie...' : 'Zastosuj ustawienia Live'}
+          </button>
+        </div>
+      </div>
+    </div>
+
       <div className="row g-4 mb-4">
         <div className="col-lg-6">
           <div className="card bg-dark border-secondary text-light h-100">
             <div className="card-header border-secondary fw-bold">
-              2. Eksport Bazy do Pliku (Download Snapshot JSON)
+              3. Eksport Bazy do Pliku (Download Snapshot JSON)
             </div>
             <div className="card-body d-flex flex-column justify-content-between">
               <p className="text-secondary small mb-3">
@@ -292,7 +378,7 @@ export default function AdminPage() {
         <div className="col-lg-6">
           <div className="card bg-dark border-secondary text-light h-100">
             <div className="card-header border-secondary fw-bold">
-              3. Import Bazy z Pliku (Upload Snapshot JSON)
+              4. Import Bazy z Pliku (Upload Snapshot JSON)
             </div>
             <div className="card-body">
               <p className="text-secondary small mb-3">
@@ -324,7 +410,7 @@ export default function AdminPage() {
 
       <div className="card bg-dark border-danger text-light">
         <div className="card-header border-danger text-danger fw-bold">
-          4. Czyszczenie Danych Historycznych w Bazie
+          5. Czyszczenie Danych Historycznych w Bazie
         </div>
         <div className="card-body d-flex flex-wrap justify-content-between align-items-center gap-3">
           <p className="text-secondary small mb-0">

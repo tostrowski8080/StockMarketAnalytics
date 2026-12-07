@@ -48,6 +48,9 @@ public class WatchlistService(AppDbContext db) : IWatchlistService
     {
         if (string.IsNullOrWhiteSpace(name))
             throw new ArgumentException("Nazwa listy nie może być pusta.");
+        var trimmed = name.Trim();
+        if (trimmed.Length > 100)
+            throw new ArgumentException("Nazwa listy może mieć maksymalnie 100 znaków.");
 
         var watchlist = new Watchlist
         {
@@ -65,11 +68,13 @@ public class WatchlistService(AppDbContext db) : IWatchlistService
     public async Task<WatchlistRenameResponseDto> RenameWatchlistAsync(int userId, int watchlistId, string name, CancellationToken ct = default)
     {
         var watchlist = await FindWatchlistOrThrowAsync(userId, watchlistId, ct);
-        if (!string.IsNullOrWhiteSpace(name))
-        {
-            watchlist.Name = name.Trim();
-            await db.SaveChangesAsync(ct);
-        }
+        if (string.IsNullOrWhiteSpace(name))
+            throw new ArgumentException("Nazwa listy nie może być pusta.");
+        var trimmed = name.Trim();
+        if (trimmed.Length > 100)
+            throw new ArgumentException("Nazwa listy może mieć maksymalnie 100 znaków.");
+        watchlist.Name = trimmed;
+        await db.SaveChangesAsync(ct);
 
         return new WatchlistRenameResponseDto(watchlist.Id, watchlist.Name);
     }

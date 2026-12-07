@@ -3,10 +3,14 @@ import { Link, NavLink, useNavigate } from 'react-router-dom';
 import { companiesApi } from '../../api/companiesApi';
 import { useAuth } from '../../context/AuthContext';
 import type { CompanySummary } from '../../types';
+import { useMarketStream } from '../../context/MarketStreamContext';
 
 export function TopNavbar() {
   const { token, username, isAdmin, logout } = useAuth();
   const navigate = useNavigate();
+
+  const { wsConnected, liveFeedEnabled, lastTickTime } = useMarketStream();
+  const isLiveActive = wsConnected && liveFeedEnabled;
 
   const [companies, setCompanies] = useState<CompanySummary[]>([]);
   const [query, setQuery] = useState('');
@@ -187,6 +191,27 @@ export function TopNavbar() {
               </div>
             )}
           </div>
+            <span
+              className={`badge d-flex align-items-center gap-1 ${
+                isLiveActive
+                  ? 'bg-success bg-opacity-25 text-success border border-success'
+                  : 'bg-secondary bg-opacity-25 text-secondary border border-secondary'
+              }`}
+              style={{ fontSize: '0.72rem' }}
+              title={
+                isLiveActive
+                  ? `Strumień notowań aktywny${lastTickTime ? ` (ostatnia aktualizacja: ${lastTickTime})` : ''}`
+                  : !wsConnected
+                  ? 'Brak połączenia z serwerem SignalR'
+                  : 'Pobieranie notowań bieżących wstrzymane w Panelu Administratora (tryb OFFLINE)'
+              }
+            >
+              <span
+                className={`rounded-circle ${isLiveActive ? 'bg-success' : 'bg-secondary'}`}
+                style={{ width: 7, height: 7, display: 'inline-block' }}
+              />
+              {isLiveActive ? 'LIVE' : 'OFFLINE'}
+            </span>
           {token ? (
             <div className="d-flex align-items-center gap-1 ms-1">
               <span

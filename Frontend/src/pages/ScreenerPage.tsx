@@ -8,7 +8,7 @@ import { TickerBadge } from '../components/common/TickerBadge';
 import { useMarketStream } from '../context/MarketStreamContext';
 import { useApiData } from '../hooks/useApiData';
 import type { ScreenerItem } from '../types';
-import { formatRatio } from '../utils/formatters';
+import { formatRatio, formatCompactMoney } from '../utils/formatters';
 
 type SortKey = keyof ScreenerItem;
 
@@ -412,6 +412,9 @@ export default function ScreenerPage() {
                     >
                       Kurs {renderSortBadge('currentPrice')}
                     </th>
+                    <th className="text-end" style={{ cursor: 'pointer' }} onClick={(e) => handleColumnSort('marketCap', e)}>
+                      Kapit. {renderSortBadge('marketCap')}
+                    </th>
                     <th
                       className="text-end"
                       style={{ cursor: 'pointer' }}
@@ -513,6 +516,7 @@ export default function ScreenerPage() {
                         <td className="text-end fw-bold">
                           <PriceCell price={item.currentPrice} currency={item.currency} />
                         </td>
+                        <td className="text-end text-secondary">{formatCompactMoney(item.marketCap, item.currency)}</td>
                         <td className="text-end fw-semibold">
                           <PercentChange value={item.dailyChangePct} />
                         </td>

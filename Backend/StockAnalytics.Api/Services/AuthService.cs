@@ -33,6 +33,10 @@ public class AuthService(
             throw new ArgumentException("Nazwa użytkownika musi mieć co najmniej 3 znaki.");
         if (request.Password.Length < 4)
             throw new ArgumentException("Hasło musi mieć co najmniej 4 znaki.");
+        if (usernameClean.Length > 100)
+            throw new ArgumentException("Nazwa użytkownika może mieć maksymalnie 100 znaków.");
+        if (request.Password.Length > 128)
+            throw new ArgumentException("Hasło może mieć maksymalnie 128 znaków.");
 
         bool exists = await db.AppUsers.AnyAsync(u => u.Username.ToLower() == usernameClean.ToLower(), ct);
         if (exists)

@@ -15,6 +15,9 @@ public static class ValuationCalculator
         if (quote.CurrentPrice <= 0)
             return;
 
+        bool isSameSessionDay = company.CurrentPrice > 0 &&
+                                company.LastUpdated.Date == quote.TimestampUtc.Date;
+
         company.CurrentPrice = quote.CurrentPrice;
 
         if (quote.PreviousClose > 0)
@@ -24,13 +27,19 @@ public static class ValuationCalculator
             company.DailyOpen = quote.DailyOpen;
 
         if (quote.DailyHigh > 0)
-            company.DailyHigh = Math.Max(company.DailyHigh, quote.DailyHigh);
+            company.DailyHigh = isSameSessionDay && company.DailyHigh > 0
+                ? Math.Max(company.DailyHigh, quote.DailyHigh)
+                : quote.DailyHigh;
 
         if (quote.DailyLow > 0)
-            company.DailyLow = company.DailyLow > 0 ? Math.Min(company.DailyLow, quote.DailyLow) : quote.DailyLow;
+            company.DailyLow = isSameSessionDay && company.DailyLow > 0
+                ? Math.Min(company.DailyLow, quote.DailyLow)
+                : quote.DailyLow;
 
         if (quote.DailyVolume > 0)
-            company.DailyVolume = Math.Max(company.DailyVolume, quote.DailyVolume);
+            company.DailyVolume = isSameSessionDay
+                ? Math.Max(company.DailyVolume, quote.DailyVolume)
+                : quote.DailyVolume;
 
         if (company.PreviousClose > 0)
         {
@@ -43,14 +52,12 @@ public static class ValuationCalculator
         if (!company.IsIndex)
         {
             if (company.SharesOutstanding > 0)
-            {
                 company.MarketCap = Math.Round(company.CurrentPrice * company.SharesOutstanding, 2);
-            }
 
             RecalculateRatiosFromReports(company, reports);
         }
 
-        company.LastUpdated = DateTime.UtcNow;
+        company.LastUpdated = quote.TimestampUtc > DateTime.MinValue ? quote.TimestampUtc : DateTime.UtcNow;
     }
 
     public static void RecalculateRatiosFromReports(Company company, IReadOnlyList<FinancialReport> reports)
@@ -98,39 +105,45 @@ public static class ValuationCalculator
         }
     }
 
-    public static async Task UpdateWeeklyMetricsAsync(AppDbContext db, Company company, CancellationToken ct)
+    public static void UpdateWeeklyMetrics(Company company, IReadOnlyList<HistoricalCandle> recentCandlesDescending)
     {
-        var recentCandles = await db.HistoricalCandles
-            .Where(h => h.CompanyId == company.Id)
-            .OrderByDescending(h => h.Date)
-            .Take(6)
-            .ToListAsync(ct);
-
-        if (recentCandles.Count == 0)
+        if (recentCandlesDescending.Count == 0)
             return;
 
-        bool latestIsCurrentPrice = Math.Abs(recentCandles[0].Close - company.CurrentPrice) < 0.0001m;
-        int targetIndex = latestIsCurrentPrice && recentCandles.Count >= 6
+        bool latestIsCurrentPrice = Math.Abs(recentCandlesDescending[0].Close - company.CurrentPrice) < 0.0001m;
+        int targetIndex = latestIsCurrentPrice && recentCandlesDescending.Count >= 6
             ? 5
-            : Math.Min(4, recentCandles.Count - 1);
+            : Math.Min(4, recentCandlesDescending.Count - 1);
 
-        var fiveDaysAgoCandle = recentCandles[targetIndex];
+        var fiveDaysAgoCandle = recentCandlesDescending[targetIndex];
         if (fiveDaysAgoCandle.Close > 0 && company.CurrentPrice > 0)
         {
             company.WeeklyChangePct = Math.Round(
                 ((company.CurrentPrice - fiveDaysAgoCandle.Close) / fiveDaysAgoCandle.Close) * 100m, 4);
         }
 
-        long pastFourDaysVolume = recentCandles.Skip(latestIsCurrentPrice ? 1 : 0).Take(4).Sum(c => c.Volume);
+        long pastFourDaysVolume = recentCandlesDescending.Skip(latestIsCurrentPrice ? 1 : 0).Take(4).Sum(c => c.Volume);
         company.WeeklyVolume = pastFourDaysVolume + company.DailyVolume;
+    }
+
+    public static async Task UpdateWeeklyMetricsAsync(AppDbContext db, Company company, CancellationToken ct)
+    {
+        var recentCandles = await db.HistoricalCandles
+            .AsNoTracking()
+            .Where(h => h.CompanyId == company.Id)
+            .OrderByDescending(h => h.Date)
+            .Take(6)
+            .ToListAsync(ct);
+
+        UpdateWeeklyMetrics(company, recentCandles);
     }
 
     public static async Task RolloverIntradayToHistoricalCandlesAsync(AppDbContext db, int companyId, CancellationToken ct)
     {
-        var todayUtc = DateOnly.FromDateTime(DateTime.UtcNow);
+        var todayStartUtc = DateTime.UtcNow.Date;
 
         var pastIntradayPoints = await db.IntradayQuotes
-            .Where(q => q.CompanyId == companyId && DateOnly.FromDateTime(q.Timestamp) < todayUtc)
+            .Where(q => q.CompanyId == companyId && q.Timestamp < todayStartUtc)
             .OrderBy(q => q.Timestamp)
             .ToListAsync(ct);
 
@@ -153,6 +166,23 @@ public static class ValuationCalculator
                 continue;
 
             var ordered = dayGroup.OrderBy(x => x.Timestamp).ToList();
+            var nonZeroVolumes = ordered.Where(x => x.Volume > 0).Select(x => x.Volume).ToList();
+
+            long dayVolume = 0L;
+            if (nonZeroVolumes.Count > 0)
+            {
+                bool isCumulative = true;
+                for (int i = 1; i < nonZeroVolumes.Count; i++)
+                {
+                    if (nonZeroVolumes[i] < nonZeroVolumes[i - 1])
+                    {
+                        isCumulative = false;
+                        break;
+                    }
+                }
+                dayVolume = isCumulative ? nonZeroVolumes.Max() : nonZeroVolumes.Sum();
+            }
+
             newCandles.Add(new HistoricalCandle
             {
                 CompanyId = companyId,
@@ -161,7 +191,7 @@ public static class ValuationCalculator
                 High = ordered.Max(x => x.Price),
                 Low = ordered.Min(x => x.Price),
                 Close = ordered.Last().Price,
-                Volume = ordered.Max(x => x.Volume)
+                Volume = dayVolume
             });
         }
 

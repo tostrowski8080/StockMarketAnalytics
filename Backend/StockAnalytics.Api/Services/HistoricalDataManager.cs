@@ -24,6 +24,11 @@ public class HistoricalDataManager(
     public int ProcessedCount { get; private set; }
     public int TotalCount { get; private set; }
     public DateTime? LastHistoricalSyncUtc { get; private set; }
+    public string LiveUsProvider { get; private set; } = "auto";
+    public string LivePlProvider { get; private set; } = "auto";
+    public bool IsLiveFeedEnabled =>
+        !string.Equals(LiveUsProvider, "none", StringComparison.OrdinalIgnoreCase) ||
+        !string.Equals(LivePlProvider, "none", StringComparison.OrdinalIgnoreCase);
 
     public string GetSnapshotFilePath() =>
         Path.Combine(AppContext.BaseDirectory, "Data", options.Value.SnapshotFileName);
@@ -49,6 +54,9 @@ public class HistoricalDataManager(
             SyncStatusMessage: CurrentStatusMessage,
             SyncProgress: new SyncProgressDto(ProcessedCount, TotalCount),
             LastHistoricalSyncUtc: LastHistoricalSyncUtc,
+            LiveUsProvider: LiveUsProvider,
+            LivePlProvider: LivePlProvider,
+            IsLiveFeedEnabled: IsLiveFeedEnabled,
             DatabaseStats: stats
         );
     }
@@ -235,12 +243,27 @@ public class HistoricalDataManager(
         var db = scope.ServiceProvider.GetRequiredService<AppDbContext>();
 
         var companies = await db.Companies
-            .Include(c => c.HistoricalCandles)
-            .Include(c => c.IntradayQuotes)
-            .Include(c => c.FinancialReports)
-            .OrderBy(c => c.Id)
             .AsNoTracking()
+            .OrderBy(c => c.Id)
             .ToListAsync(ct);
+
+        var candlesByCompany = (await db.HistoricalCandles
+            .AsNoTracking()
+            .OrderBy(h => h.Date)
+            .ToListAsync(ct))
+            .ToLookup(h => h.CompanyId);
+
+        var intradayByCompany = (await db.IntradayQuotes
+            .AsNoTracking()
+            .OrderBy(q => q.Timestamp)
+            .ToListAsync(ct))
+            .ToLookup(q => q.CompanyId);
+
+        var reportsByCompany = (await db.FinancialReports
+            .AsNoTracking()
+            .OrderByDescending(r => r.ReportDate)
+            .ToListAsync(ct))
+            .ToLookup(r => r.CompanyId);
 
         var snapshot = new DatabaseSnapshotFile
         {
@@ -264,19 +287,23 @@ public class HistoricalDataManager(
                 PbRatio = c.PbRatio,
                 EvToEbitda = c.EvToEbitda,
                 DividendYield = c.DividendYield,
-                HistoricalCandles = c.HistoricalCandles.OrderBy(h => h.Date).Select(h => new CandleData(h.Date, h.Open, h.High, h.Low, h.Close, h.Volume)).ToList(),
-                IntradayQuotes = c.IntradayQuotes.OrderBy(q => q.Timestamp).Select(q => new IntradayPointData(q.Timestamp, q.Price, q.Volume)).ToList(),
-                FinancialReports = c.FinancialReports.OrderByDescending(r => r.ReportDate).Select(r => new FinancialReportData(
-                    r.PeriodType, r.FiscalYear, r.FiscalQuarter, r.ReportDate, r.Revenue, r.NetIncome, r.Ebitda, r.TotalDebt, r.CashAndEquiv, r.TotalEquity)).ToList()
+                HistoricalCandles = candlesByCompany[c.Id]
+                    .Select(h => new CandleData(h.Date, h.Open, h.High, h.Low, h.Close, h.Volume))
+                    .ToList(),
+                IntradayQuotes = intradayByCompany[c.Id]
+                    .Select(q => new IntradayPointData(q.Timestamp, q.Price, q.Volume))
+                    .ToList(),
+                FinancialReports = reportsByCompany[c.Id]
+                    .Select(r => new FinancialReportData(
+                        r.PeriodType, r.FiscalYear, r.FiscalQuarter, r.ReportDate,
+                        r.Revenue, r.NetIncome, r.Ebitda, r.TotalDebt, r.CashAndEquiv, r.TotalEquity))
+                    .ToList()
             }).ToList()
         };
 
         var bytes = JsonSerializer.SerializeToUtf8Bytes(snapshot);
         var fileName = $"stock-analytics-snapshot-{DateTime.UtcNow:yyyyMMdd-HHmm}.json";
-
-        int totalCandles = snapshot.Companies.Sum(c => c.HistoricalCandles.Count);
-        int totalReports = snapshot.Companies.Sum(c => c.FinancialReports.Count);
-        CurrentStatusMessage = $"Wygenerowano plik Snapshot.";
+        CurrentStatusMessage = "Wygenerowano plik Snapshot.";
 
         return (bytes, fileName);
     }
@@ -287,6 +314,8 @@ public class HistoricalDataManager(
             throw new InvalidOperationException("Poczekaj na zakończenie trwającej operacji.");
 
         await _syncLock.WaitAsync(ct);
+        TotalCount = 0;
+        ProcessedCount = 0;
         IsSyncRunning = true;
         try
         {
@@ -483,5 +512,23 @@ public class HistoricalDataManager(
         }
 
         return addedCount;
+    }
+
+    public string UpdateLiveProviders(string usProvider, string plProvider)
+    {
+        LiveUsProvider = NormalizeLiveProvider(usProvider, ["auto", "yahoo", "alpaca", "none"]);
+        LivePlProvider = NormalizeLiveProvider(plProvider, ["auto", "yahoo", "stooq", "none"]);
+
+        return IsLiveFeedEnabled
+            ? $"Zaktualizowano źródła danych bieżących (USA: {LiveUsProvider.ToUpper()}, GPW: {LivePlProvider.ToUpper()})."
+            : "Wyłączono pobieranie danych bieżących dla obu rynków (tryb OFFLINE).";
+    }
+
+    private static string NormalizeLiveProvider(string value, string[] allowed)
+    {
+        var normalized = (value ?? string.Empty).Trim().ToLowerInvariant();
+        if (!allowed.Contains(normalized))
+            throw new ArgumentException($"Nieobsługiwany dostawca danych bieżących: '{value}'.");
+        return normalized;
     }
 }

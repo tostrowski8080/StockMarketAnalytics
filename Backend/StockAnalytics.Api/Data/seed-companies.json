@@ -899,13 +899,12 @@
     "isIndex": false
   },
   {
-    "ticker": "CCC.WA",
-    "name": "CCC S.A.",
+    "ticker": "MDV.WA",
+    "name": "MODIVO S.A.",
     "sector": "Consumer Cyclical",
     "currency": "PLN",
     "isIndex": false
   },
-
   {
     "ticker": "BDX.WA",
     "name": "Budimex S.A.",

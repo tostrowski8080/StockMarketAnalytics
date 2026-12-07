@@ -5,18 +5,21 @@ import type { LiveQuoteBroadcast } from '../types';
 
 interface MarketStreamContextValue {
   wsConnected: boolean;
+  liveFeedEnabled: boolean;
   liveQuotes: Record<string, LiveQuoteBroadcast>;
   lastTickTime: string | null;
 }
 
 const MarketStreamContext = createContext<MarketStreamContextValue>({
   wsConnected: false,
+  liveFeedEnabled: true,
   liveQuotes: {},
   lastTickTime: null,
 });
 
 export const MarketStreamProvider: React.FC<{ children: React.ReactNode }> = ({ children }) => {
   const [wsConnected, setWsConnected] = useState(false);
+  const [liveFeedEnabled, setLiveFeedEnabled] = useState(true);
   const [liveQuotes, setLiveQuotes] = useState<Record<string, LiveQuoteBroadcast>>({});
   const [lastTickTime, setLastTickTime] = useState<string | null>(null);
 
@@ -26,7 +29,18 @@ export const MarketStreamProvider: React.FC<{ children: React.ReactNode }> = ({ 
       .withAutomaticReconnect()
       .build();
 
-    connection.on('Connected', () => setWsConnected(true));
+    connection.on('Connected', (payload?: { liveFeedEnabled?: boolean }) => {
+      setWsConnected(true);
+      if (typeof payload?.liveFeedEnabled === 'boolean') {
+        setLiveFeedEnabled(payload.liveFeedEnabled);
+      }
+    });
+
+    connection.on('LiveFeedStatusChanged', (payload?: { liveFeedEnabled?: boolean }) => {
+      if (typeof payload?.liveFeedEnabled === 'boolean') {
+        setLiveFeedEnabled(payload.liveFeedEnabled);
+      }
+    });
 
     connection.on('MarketQuotesUpdated', (updates: LiveQuoteBroadcast[]) => {
       setWsConnected(true);
@@ -54,7 +68,7 @@ export const MarketStreamProvider: React.FC<{ children: React.ReactNode }> = ({ 
   }, []);
 
   return (
-    <MarketStreamContext.Provider value={{ wsConnected, liveQuotes, lastTickTime }}>
+    <MarketStreamContext.Provider value={{ wsConnected, liveFeedEnabled, liveQuotes, lastTickTime }}>
       {children}
     </MarketStreamContext.Provider>
   );

@@ -4,9 +4,17 @@ import type { ActionMessageResponse, AdminSystemStatus } from '../types';
 export type UsProviderOption = 'auto' | 'yahoo' | 'alpaca' | 'stooq' | 'none';
 export type PlProviderOption = 'auto' | 'yahoo' | 'stooq' | 'none';
 
+export type UsLiveProviderOption = 'auto' | 'yahoo' | 'alpaca' | 'none';
+export type PlLiveProviderOption = 'auto' | 'yahoo' | 'stooq' | 'none';
+
 export const adminApi = {
   getStatus: (signal?: AbortSignal) =>
     httpClient.get<AdminSystemStatus>('/admin/status', { signal }).then((r) => r.data),
+
+    updateLiveSettings: (usProvider: UsLiveProviderOption, plProvider: PlLiveProviderOption) =>
+      httpClient
+        .put<ActionMessageResponse>('/admin/live-settings', { usProvider, plProvider })
+        .then((r) => r.data),
 
   syncHistory: (usProvider: UsProviderOption, plProvider: PlProviderOption, includeFundamentals: boolean) =>
     httpClient
@@ -24,8 +32,9 @@ export const adminApi = {
     });
 
     const disposition = response.headers['content-disposition'] as string | undefined;
-    const match = disposition?.match(/filename="?([^"]+)"?/i);
-    const fileName = match?.[1] || `stock-analytics-snapshot.json`;
+    const match = disposition?.match(/filename\*=UTF-8''([^;]+)|filename="?([^";]+)"?/i);
+    const fileName = (match?.[1] ? decodeURIComponent(match[1]) : match?.[2])?.trim()
+      || 'stock-analytics-snapshot.json';
 
     const blobUrl = URL.createObjectURL(response.data);
     const link = document.createElement('a');

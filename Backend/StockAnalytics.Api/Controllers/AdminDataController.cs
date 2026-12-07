@@ -1,7 +1,9 @@
 ﻿using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
+using Microsoft.AspNetCore.SignalR;
 using StockAnalytics.Api.Configuration;
 using StockAnalytics.Api.Dtos;
+using StockAnalytics.Api.Hubs;
 using StockAnalytics.Api.Services;
 
 namespace StockAnalytics.Api.Controllers;
@@ -9,7 +11,7 @@ namespace StockAnalytics.Api.Controllers;
 [ApiController]
 [Route("api/admin")]
 [Authorize(Roles = AppConstants.Roles.Admin)]
-public class AdminDataController(HistoricalDataManager historicalManager) : ControllerBase
+public class AdminDataController(HistoricalDataManager historicalManager, IHubContext<MarketHub> hubContext) : ControllerBase
 {
     [HttpGet("status")]
     public async Task<ActionResult<AdminSystemStatusDto>> GetSystemStatus(CancellationToken ct)
@@ -53,6 +55,22 @@ public class AdminDataController(HistoricalDataManager historicalManager) : Cont
 
         await using var stream = file.OpenReadStream();
         var message = await historicalManager.ImportFromSnapshotStreamAsync(stream, ct);
+        return Ok(new ActionMessageDto(message));
+    }
+
+    [HttpPut("live-settings")]
+    public async Task<ActionResult<ActionMessageDto>> UpdateLiveSettings(
+        [FromBody] LiveSettingsUpdateDto dto, CancellationToken ct)
+    {
+        var message = historicalManager.UpdateLiveProviders(dto.UsProvider, dto.PlProvider);
+        await hubContext.Clients.All.SendAsync("LiveFeedStatusChanged", new
+        {
+            LiveFeedEnabled = historicalManager.IsLiveFeedEnabled,
+            UsProvider = historicalManager.LiveUsProvider,
+            PlProvider = historicalManager.LivePlProvider,
+            Timestamp = DateTime.UtcNow
+        }, ct);
+
         return Ok(new ActionMessageDto(message));
     }
 }

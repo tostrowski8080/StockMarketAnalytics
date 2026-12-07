@@ -18,8 +18,13 @@ public record AdminSystemStatusDto(
     string SyncStatusMessage,
     SyncProgressDto SyncProgress,
     DateTime? LastHistoricalSyncUtc,
+    string LiveUsProvider,
+    string LivePlProvider,
+    bool IsLiveFeedEnabled,
     DatabaseStatsDto DatabaseStats
 );
+
+public record LiveSettingsUpdateDto(string UsProvider, string PlProvider);
 
 public record SyncTriggerResponseDto(string Message, string Provider);
 

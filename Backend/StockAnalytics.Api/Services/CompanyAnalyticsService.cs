@@ -60,10 +60,14 @@ public class CompanyAnalyticsService(AppDbContext db) : ICompanyAnalyticsService
 
         var latestReportByCompany = (await db.FinancialReports
                 .AsNoTracking()
-                .OrderByDescending(r => r.ReportDate)
                 .ToListAsync(ct))
             .GroupBy(r => r.CompanyId)
-            .ToDictionary(g => g.Key, g => g.First());
+            .ToDictionary(
+                g => g.Key,
+                g => g.OrderByDescending(r => r.ReportDate)
+                      .ThenByDescending(r => r.Revenue > 0m)
+                      .ThenBy(r => r.PeriodType == AppConstants.Periods.Annual ? 0 : 1)
+                      .First());
 
         var result = new List<ScreenerItemDto>(stocks.Count);
         foreach (var s in stocks)
@@ -113,11 +117,14 @@ public class CompanyAnalyticsService(AppDbContext db) : ICompanyAnalyticsService
 
         var risk = RiskStatisticsCalculator.Calculate(yearCandles, benchCandles);
 
-        var latestReport = await db.FinancialReports
-            .AsNoTracking()
-            .Where(r => r.CompanyId == company.Id)
+        var latestReport = (await db.FinancialReports
+                .AsNoTracking()
+                .Where(r => r.CompanyId == company.Id)
+                .ToListAsync(ct))
             .OrderByDescending(r => r.ReportDate)
-            .FirstOrDefaultAsync(ct);
+            .ThenByDescending(r => r.Revenue > 0m)
+            .ThenBy(r => r.PeriodType == AppConstants.Periods.Annual ? 0 : 1)
+            .FirstOrDefault();
 
         decimal? netMargin = latestReport is not null && latestReport.Revenue > 0
             ? Math.Round((latestReport.NetIncome / latestReport.Revenue) * 100m, 2)

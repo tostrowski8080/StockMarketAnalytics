@@ -37,6 +37,9 @@ export default function CompanyProfilePage() {
   const [selectedWatchlistId, setSelectedWatchlistId] = useState<number>(0);
   const [watchMsg, setWatchMsg] = useState<string>('');
 
+  const isIntradayRange = chartRange === '1d' || chartRange === '5d';
+  const effectiveChartType = isIntradayRange ? 'Area' : chartType;
+
   const { token } = useAuth();
   const { liveQuotes } = useMarketStream();
 
@@ -49,6 +52,7 @@ export default function CompanyProfilePage() {
     (signal) => companiesApi.getProfile(decodedTicker, signal),
     [decodedTicker]
   );
+
 
   const { data: chartData } = useApiData<ChartPoint[]>(
     (signal) => companiesApi.getChart(decodedTicker, chartRange, signal),
@@ -96,6 +100,12 @@ export default function CompanyProfilePage() {
   if (profileLoading && !profile) return <StatusView loading />;
   if (profileError && !profile) return <StatusView error={profileError} onRetry={refetchProfile} />;
   if (!profile) return null;
+
+  const defaultComparePeers = ['AAPL', 'MSFT', 'NVDA'];
+  const compareTickers = [
+    profile.ticker,
+    ...defaultComparePeers.filter((t) => t.toLowerCase() !== profile.ticker.toLowerCase()),
+  ].slice(0, 3);
 
   const live = liveQuotes[profile.ticker];
   const currentPrice = live ? live.currentPrice : profile.currentPrice;
@@ -173,7 +183,7 @@ export default function CompanyProfilePage() {
 
               <div className="mt-3 d-flex flex-wrap justify-content-lg-end gap-2 align-items-center">
                 <Link
-                  to={`/compare?tickers=${encodeURIComponent(profile.ticker)},AAPL,MSFT`}
+                  to={`/compare?tickers=${compareTickers.map(encodeURIComponent).join(',')}`}
                   className="btn btn-outline-info btn-sm"
                 >
                   Porównaj na wykresie
@@ -225,7 +235,7 @@ export default function CompanyProfilePage() {
             <div className="btn-group btn-group-sm">
               <button
                 className={`btn ${
-                  chartType === 'Candlestick' ? 'btn-primary' : 'btn-outline-secondary text-light'
+                  effectiveChartType === 'Candlestick' ? 'btn-primary' : 'btn-outline-secondary text-light'
                 }`}
                 onClick={() => setChartType('Candlestick')}
                 disabled={chartRange === '1d' || chartRange === '5d'}
@@ -234,7 +244,7 @@ export default function CompanyProfilePage() {
               </button>
               <button
                 className={`btn ${
-                  chartType === 'Area' ? 'btn-primary' : 'btn-outline-secondary text-light'
+                  effectiveChartType === 'Area' ? 'btn-primary' : 'btn-outline-secondary text-light'
                 }`}
                 onClick={() => setChartType('Area')}
               >

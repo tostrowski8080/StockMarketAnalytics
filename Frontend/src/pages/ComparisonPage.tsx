@@ -31,7 +31,7 @@ export default function ComparisonPage() {
   const urlTickersParam = searchParams.get('tickers') || 'AAPL,MSFT,NVDA';
 
   const [selectedTickers, setSelectedTickers] = useState<string[]>(() =>
-    urlTickersParam.split(',').filter(Boolean).slice(0, 5)
+    parseUniqueTickers(urlTickersParam)
   );
   const [allCompanies, setAllCompanies] = useState<CompanySummary[]>([]);
   const [tickerToAdd, setTickerToAdd] = useState<string>('PKO.WA');
@@ -41,8 +41,22 @@ export default function ComparisonPage() {
   const [financialPeriod, setFinancialPeriod] = useState<'FY' | 'Q'>('FY');
   const [finMetric, setFinMetric] = useState<FinancialMetricKey>('revenue');
 
+  function parseUniqueTickers(param: string): string[] {
+      const seen = new Set<string>();
+      const result: string[] = [];
+      for (const raw of param.split(',').map((s) => s.trim()).filter(Boolean)) {
+        const key = raw.toLowerCase();
+        if (!seen.has(key)) {
+          seen.add(key);
+          result.push(raw);
+        }
+        if (result.length >= 5) break;
+      }
+      return result;
+  }
+
   useEffect(() => {
-    const parsed = urlTickersParam.split(',').filter(Boolean).slice(0, 5);
+    const parsed = parseUniqueTickers(urlTickersParam);
     if (parsed.length > 0) setSelectedTickers(parsed);
   }, [urlTickersParam]);
 
@@ -60,6 +74,8 @@ export default function ComparisonPage() {
     (signal) => comparisonApi.compare(selectedTickers, range, financialPeriod, signal),
     [tickersKey, range, financialPeriod]
   );
+
+  const distinctCurrencies = data ? Array.from(new Set(data.companies.map((c) => c.currency))) : [];
 
   const addTicker = () => {
     if (!tickerToAdd || selectedTickers.includes(tickerToAdd) || selectedTickers.length >= 5) return;
@@ -253,6 +269,15 @@ export default function ComparisonPage() {
               </div>
             </div>
             <div className="card-body">
+                {distinctCurrencies.length > 1 && finMetric !== 'netMargin' && (
+                  <div className="alert alert-warning py-1 px-2 small mb-3">
+                    Porównywane spółki raportują w różnych walutach ({distinctCurrencies.join(', ')}). Wartości bezwzględne prezentowane są w walutach oryginalnych bez przeliczenia kursowego — do bezpośredniego porównania użyj metryki „Marża zysku netto (%)”.
+                  </div>
+                )}{distinctCurrencies.length > 1 && finMetric !== 'netMargin' && (
+                  <div className="alert alert-warning py-1 px-2 small mb-3">
+                    Porównywane spółki raportują w różnych walutach ({distinctCurrencies.join(', ')}). Wartości bezwzględne prezentowane są w walutach oryginalnych bez przeliczenia kursowego — do bezpośredniego porównania użyj metryki „Marża zysku netto (%)”.
+                  </div>
+                )}
               <div style={{ height: 300 }}>
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={data.financialSeries}>
