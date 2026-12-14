@@ -2,10 +2,20 @@ html, body, #root {
   margin: 0;
   padding: 0;
   width: 100%;
+  max-width: 100%;
   min-height: 100vh;
   background-color: #121418;
   color: #f8f9fa;
   overflow-x: hidden;
+}
+
+header {
+    width: 100%;
+    max-width: 100%;
+}
+
+.top-navbar-search {
+  width: 220px;
 }
 
 .table-compact th,
@@ -39,11 +49,6 @@ html, body, #root {
   color: #000 !important;
 }
 
-html, body, #root {
-  max-width: 100%;
-  overflow-x: hidden;
-}
-
 .table-responsive,
 .table-scroll-wrapper {
   width: 100%;
@@ -52,31 +57,48 @@ html, body, #root {
 }
 
 @media (max-width: 991.98px) {
-  nav,
-  .navbar,
-  .navbar .container-fluid {
-    flex-wrap: wrap !important;
-    gap: 0.5rem;
+    header > div,
+    .top-navbar-left,
+    .top-navbar-right {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+    }
+
+    .top-navbar-nav {
+        width: 100%;
+        max-width: 100%;
+        min-width: 0;
+        overflow-x: auto;
+        -webkit-overflow-scrolling: touch;
+        padding-bottom: 4px;
+    }
+
+  .top-navbar-left,
+  .top-navbar-right {
+    width: 100%;
+    min-width: 0;
   }
 
-  .navbar-nav {
-    flex-direction: row !important;
-    flex-wrap: nowrap !important;
+  .top-navbar-right {
+    justify-content: space-between;
+  }
+
+  .top-navbar-nav {
+    width: 100%;
+    min-width: 0;
     overflow-x: auto;
     -webkit-overflow-scrolling: touch;
-    max-width: 100%;
     padding-bottom: 4px;
-    gap: 0.5rem;
   }
 
-  .navbar-nav .nav-link {
-    white-space: nowrap;
+  .top-navbar-nav a {
+    flex-shrink: 0;
   }
 
-  .navbar form,
-  .navbar .search-wrapper {
-    width: 100% !important;
-    max-width: 100% !important;
+  .top-navbar-search {
+    width: 100%;
+    flex: 1 1 100%;
     order: 3;
   }
 

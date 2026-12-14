@@ -76,8 +76,8 @@ export function TopNavbar() {
 
   return (
     <header className="bg-black border-bottom border-secondary sticky-top">
-      <div className="d-flex align-items-center justify-content-between px-3 py-2 flex-nowrap gap-3">
-        <div className="d-flex align-items-center flex-nowrap gap-3">
+      <div className="d-flex align-items-center justify-content-between px-3 py-2 flex-wrap flex-lg-nowrap gap-2 gap-lg-3">
+        <div className="top-navbar-left d-flex align-items-center flex-wrap flex-lg-nowrap gap-2 gap-lg-3">
           <NavLink
             className="text-decoration-none fw-bold d-flex align-items-center gap-2 text-light me-1"
             to="/"
@@ -85,7 +85,7 @@ export function TopNavbar() {
             <span className="fs-6 text-nowrap">StockAnalytics</span>
           </NavLink>
 
-          <nav className="d-flex align-items-center flex-nowrap gap-3 small">
+          <nav className="top-navbar-nav d-flex align-items-center flex-nowrap gap-3 small">
             <NavLink
               to="/"
               end
@@ -137,18 +137,19 @@ export function TopNavbar() {
             </NavLink>
             {isAdmin && (
               <NavLink
-              to="/admin"
-              className={({ isActive }) =>
-                `text-decoration-none text-nowrap ${isActive ? 'text-info fw-bold' : 'text-light'}`
-              }
-            >
+                to="/admin"
+                className={({ isActive }) =>
+                  `text-decoration-none text-nowrap ${isActive ? 'text-info fw-bold' : 'text-light'}`
+                }
+              >
                 Admin
               </NavLink>
             )}
           </nav>
         </div>
-        <div className="d-flex align-items-center flex-nowrap gap-2">
-          <div className="position-relative" ref={searchBoxRef} style={{ width: 220 }}>
+
+        <div className="top-navbar-right d-flex align-items-center flex-wrap flex-lg-nowrap gap-2">
+          <div className="position-relative top-navbar-search" ref={searchBoxRef}>
             <input
               type="text"
               className="form-control form-control-sm bg-dark text-light border-secondary py-1"
@@ -191,27 +192,29 @@ export function TopNavbar() {
               </div>
             )}
           </div>
+
+          <span
+            className={`badge d-flex align-items-center gap-1 ${
+              isLiveActive
+                ? 'bg-success bg-opacity-25 text-success border border-success'
+                : 'bg-secondary bg-opacity-25 text-secondary border border-secondary'
+            }`}
+            style={{ fontSize: '0.72rem' }}
+            title={
+              isLiveActive
+                ? `Strumień notowań aktywny${lastTickTime ? ` (ostatnia aktualizacja: ${lastTickTime})` : ''}`
+                : !wsConnected
+                ? 'Brak połączenia z serwerem SignalR'
+                : 'Pobieranie notowań bieżących wstrzymane w Panelu Administratora (tryb OFFLINE)'
+            }
+          >
             <span
-              className={`badge d-flex align-items-center gap-1 ${
-                isLiveActive
-                  ? 'bg-success bg-opacity-25 text-success border border-success'
-                  : 'bg-secondary bg-opacity-25 text-secondary border border-secondary'
-              }`}
-              style={{ fontSize: '0.72rem' }}
-              title={
-                isLiveActive
-                  ? `Strumień notowań aktywny${lastTickTime ? ` (ostatnia aktualizacja: ${lastTickTime})` : ''}`
-                  : !wsConnected
-                  ? 'Brak połączenia z serwerem SignalR'
-                  : 'Pobieranie notowań bieżących wstrzymane w Panelu Administratora (tryb OFFLINE)'
-              }
-            >
-              <span
-                className={`rounded-circle ${isLiveActive ? 'bg-success' : 'bg-secondary'}`}
-                style={{ width: 7, height: 7, display: 'inline-block' }}
-              />
-              {isLiveActive ? 'LIVE' : 'OFFLINE'}
-            </span>
+              className={`rounded-circle ${isLiveActive ? 'bg-success' : 'bg-secondary'}`}
+              style={{ width: 7, height: 7, display: 'inline-block' }}
+            />
+            {isLiveActive ? 'LIVE' : 'OFFLINE'}
+          </span>
+
           {token ? (
             <div className="d-flex align-items-center gap-1 ms-1">
               <span
