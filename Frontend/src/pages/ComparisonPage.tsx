@@ -273,10 +273,6 @@ export default function ComparisonPage() {
                   <div className="alert alert-warning py-1 px-2 small mb-3">
                     Porównywane spółki raportują w różnych walutach ({distinctCurrencies.join(', ')}). Wartości bezwzględne prezentowane są w walutach oryginalnych bez przeliczenia kursowego — do bezpośredniego porównania użyj metryki „Marża zysku netto (%)”.
                   </div>
-                )}{distinctCurrencies.length > 1 && finMetric !== 'netMargin' && (
-                  <div className="alert alert-warning py-1 px-2 small mb-3">
-                    Porównywane spółki raportują w różnych walutach ({distinctCurrencies.join(', ')}). Wartości bezwzględne prezentowane są w walutach oryginalnych bez przeliczenia kursowego — do bezpośredniego porównania użyj metryki „Marża zysku netto (%)”.
-                  </div>
                 )}
               <div style={{ height: 300 }}>
                 <ResponsiveContainer width="100%" height="100%">
