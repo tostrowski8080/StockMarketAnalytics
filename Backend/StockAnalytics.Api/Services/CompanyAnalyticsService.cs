@@ -161,42 +161,63 @@ public class CompanyAnalyticsService(AppDbContext db) : ICompanyAnalyticsService
 
         if (normalizedRange is "1d" or "5d")
         {
-            var cutoff = DateTime.UtcNow.AddDays(normalizedRange == "1d" ? -2 : -7);
-            var intraday = await db.IntradayQuotes
+            var latestTs = await db.IntradayQuotes
                 .AsNoTracking()
-                .Where(q => q.CompanyId == company.Id && q.Timestamp >= cutoff)
-                .OrderBy(q => q.Timestamp)
-                .ToListAsync(ct);
+                .Where(q => q.CompanyId == company.Id)
+                .MaxAsync(q => (DateTime?)q.Timestamp, ct);
 
-            if (normalizedRange == "1d" && intraday.Count > 0)
+            if (latestTs.HasValue)
             {
-                var latestDay = intraday.Last().Timestamp.Date;
-                var latestDayPoints = intraday.Where(q => q.Timestamp.Date == latestDay).ToList();
-                if (latestDayPoints.Count >= 3) intraday = latestDayPoints;
-            }
+                var fromUtc = normalizedRange == "1d"
+                    ? latestTs.Value.AddHours(-24)
+                    : latestTs.Value.AddDays(-7);
 
-            if (intraday.Count >= 3)
-            {
-                return intraday
-                    .GroupBy(q => new DateTimeOffset(q.Timestamp, TimeSpan.Zero).ToUnixTimeSeconds())
-                    .Select(g =>
-                    {
-                        var item = g.Last();
-                        return new ChartPointDto(item.Timestamp.ToString("yyyy-MM-dd HH:mm"), g.Key, item.Price, item.Price, item.Price, item.Price, item.Volume);
-                    })
-                    .OrderBy(x => x.UnixTimestamp)
-                    .ToList();
+                var intraday = await db.IntradayQuotes
+                    .AsNoTracking()
+                    .Where(q => q.CompanyId == company.Id && q.Timestamp >= fromUtc)
+                    .OrderBy(q => q.Timestamp)
+                    .ToListAsync(ct);
+
+                if (normalizedRange == "1d" && intraday.Count > 0)
+                {
+                    var latestDay = intraday.Last().Timestamp.Date;
+                    var sameDay = intraday.Where(q => q.Timestamp.Date == latestDay).ToList();
+                    if (sameDay.Count > 0)
+                        intraday = sameDay;
+                }
+
+                if (intraday.Count > 0)
+                {
+                    return intraday
+                        .GroupBy(q => new DateTimeOffset(q.Timestamp, TimeSpan.Zero).ToUnixTimeSeconds())
+                        .Select(g =>
+                        {
+                            var item = g.Last();
+                            return new ChartPointDto(
+                                item.Timestamp.ToString("yyyy-MM-dd HH:mm"),
+                                g.Key,
+                                item.Price, item.Price, item.Price, item.Price,
+                                item.Volume);
+                        })
+                        .OrderBy(x => x.UnixTimestamp)
+                        .ToList();
+                }
             }
         }
 
+        var referenceDate = await db.HistoricalCandles
+            .AsNoTracking()
+            .Where(h => h.CompanyId == company.Id)
+            .MaxAsync(h => (DateOnly?)h.Date, ct) ?? DateOnly.FromDateTime(DateTime.UtcNow);
+
         var startDate = normalizedRange switch
         {
-            "1d" => DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-7)),
-            "5d" => DateOnly.FromDateTime(DateTime.UtcNow.AddDays(-14)),
-            "1m" => DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(-1)),
-            "3m" => DateOnly.FromDateTime(DateTime.UtcNow.AddMonths(-3)),
-            "1y" => DateOnly.FromDateTime(DateTime.UtcNow.AddYears(-1)),
-            _ => DateOnly.FromDateTime(DateTime.UtcNow.AddYears(-5))
+            "1d" => referenceDate,
+            "5d" => referenceDate.AddDays(-7),
+            "1m" => referenceDate.AddMonths(-1),
+            "3m" => referenceDate.AddMonths(-3),
+            "1y" => referenceDate.AddYears(-1),
+            _ => referenceDate.AddYears(-5)
         };
 
         var candles = await db.HistoricalCandles
