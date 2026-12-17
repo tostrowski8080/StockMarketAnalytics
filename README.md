@@ -24,7 +24,7 @@ Wszystkie ustawienia startowe znajdują się w `appsettings.json` (można je te�
 
 * **`AdminAccounts`** – lista kont administratora zakładanych automatycznie przy starcie aplikacji (domyślnie jedno konto `admin`; można dopisać dowolną liczbę kolejnych).
 * **`Jwt`** – klucz podpisujący i parametry tokenów uwierzytelniających.
-* **`MarketData`** *(opcjonalne)* – klucze `AlpacaApiKey` / `AlpacaApiSecret` oraz `StooqApiKey`. Bez tych kluczy aplikacja w pełni działa na darmowych źródłach **Yahoo Finance** oraz **SEC EDGAR (XBRL)**.
+* **`MarketData`** *(opcjonalne)* – klucze `AlpacaApiKey` / `AlpacaApiSecret`. Bez tych kluczy aplikacja w pełni działa na darmowych źródłach **Yahoo Finance** oraz **SEC EDGAR (XBRL)**.
 
 ### Pierwsze załadowanie danych
 
@@ -43,4 +43,4 @@ Wszystkie ustawienia startowe znajdują się w `appsettings.json` (można je te�
 * **Skaner Spółek (`/screener`):** Ustaw własne przedziały wskaźników (np. `C/Z`, `D/E`, stopa dywidendy, `Beta`) lub kliknij gotowy preset. Przytrzymaj **`Shift` + klik na nagłówek kolumny**, aby sortować po wielu kolumnach naraz. Zaznacz 2–5 spółek i kliknij przycisk porównania, aby przenieść je bezpośrednio do Porównywarki.
 * **Porównywarka (`/compare`):** Zestaw od 2 do 5 spółek na wspólnym wykresie. Przełączaj tryb skali między zmianą od **0%** a indeksem **100%** oraz porównuj wskaźniki i wyniki finansowe w tabelach poniżej.
 * **Listy Obserwowanych (`/watchlists`):** Załóż konto (`/register`) i zaloguj się (`/login`), aby tworzyć własne listy spółek, dodawać walory bezpośrednio z Karty Spółki oraz śledzić średnią dzienną stopę zwrotu dla każdej listy.
-* **Panel Administratora (`/admin`):** Widoczny po zalogowaniu na konto z rolą `Admin`. Służy do podglądu liczby rekordów w bazie, uruchamiania synchronizacji API, czyszczenia danych historycznych oraz eksportu/importu plików Snapshot.
+* **Panel Administratora (`/admin`):** Widoczny po zalogowaniu na konto z rolą `Admin`. Służy do podglądu liczby rekordów w bazie, uruchamiania synchronizacji API, ustawiania api z których pobierane są dane w czasie rzecywistym, czyszczenia danych historycznych oraz eksportu/importu plików Snapshot.
